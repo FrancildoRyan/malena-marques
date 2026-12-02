@@ -20,7 +20,9 @@ jobs:
           set +e
           BASE="https://jnndurlqwzzmpuprvavg.supabase.co"
           KEY="sb_publishable_1zeIqurO8o7jH0avfNIJlA_hp8ooaTz"
-          for URL in "$BASE/auth/v1/health" "$BASE/rest/v1/"; do
+          # Uma consulta real ao banco + um health check: isso gera atividade
+          # de banco suficiente para o projeto não ser considerado inativo.
+          for URL in "$BASE/rest/v1/clientes?select=id&limit=1" "$BASE/auth/v1/health"; do
             CODE=$(curl -s -o /dev/null -w "%{http_code}" --max-time 30 \
               -H "apikey: $KEY" -H "Authorization: Bearer $KEY" "$URL" || echo "000")
             echo "$URL -> HTTP $CODE"
