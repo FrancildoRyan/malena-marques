@@ -1,0 +1,27 @@
+name: Manter Supabase ativo
+
+# O plano gratuito do Supabase pausa o projeto após 7 dias sem uso.
+# Esta rotina faz um acesso simples todo dia para o projeto nunca ficar inativo.
+# Obs.: o GitHub desativa rotinas agendadas depois de 60 dias sem nenhuma
+# alteração no repositório. Se isso acontecer, basta reativar em Actions.
+
+on:
+  schedule:
+    # todo dia às 09:00 no horário de Brasília (12:00 UTC)
+    - cron: '0 12 * * *'
+  workflow_dispatch:
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Acessar o Supabase (conta como atividade)
+        run: |
+          BASE="https://jnndurlqwzzmpuprvavg.supabase.co"
+          KEY="sb_publishable_1zeIqurO8o7jH0avfNIJlA_hp8ooaTz"
+          for URL in "$BASE/auth/v1/health" "$BASE/rest/v1/"; do
+            CODE=$(curl -s -o /dev/null -w "%{http_code}" --max-time 30 \
+              -H "apikey: $KEY" -H "Authorization: Bearer $KEY" "$URL")
+            echo "$URL -> HTTP $CODE"
+          done
+          echo "Ping concluído. Qualquer resposta já conta como atividade no Supabase."
