@@ -17,11 +17,13 @@ jobs:
     steps:
       - name: Acessar o Supabase (conta como atividade)
         run: |
+          set +e
           BASE="https://jnndurlqwzzmpuprvavg.supabase.co"
           KEY="sb_publishable_1zeIqurO8o7jH0avfNIJlA_hp8ooaTz"
           for URL in "$BASE/auth/v1/health" "$BASE/rest/v1/"; do
             CODE=$(curl -s -o /dev/null -w "%{http_code}" --max-time 30 \
-              -H "apikey: $KEY" -H "Authorization: Bearer $KEY" "$URL")
+              -H "apikey: $KEY" -H "Authorization: Bearer $KEY" "$URL" || echo "000")
             echo "$URL -> HTTP $CODE"
           done
           echo "Ping concluído. Qualquer resposta já conta como atividade no Supabase."
+          exit 0
