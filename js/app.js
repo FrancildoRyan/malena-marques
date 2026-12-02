@@ -1257,9 +1257,14 @@
     $('importar-arquivo').onchange = function (e) { if (e.target.files[0]) importarJSON(e.target.files[0]); e.target.value = ''; };
 
     $('btn-atualizar').onclick = async function () {
-      if (!state.online) return toast('Sem internet.');
-      try { await carregarTudo(); renderTudo(); renderAjustes(); toast('Dados atualizados!'); }
-      catch (e) { toast('Erro ao atualizar: ' + e.message); }
+      try {
+        await comTempoLimite(carregarTudo(), 15000);
+        if (!state.online) { state.online = true; aplicarModoOffline(); }
+        renderTudo(); renderAjustes();
+        toast('Dados atualizados!');
+      } catch (e) {
+        toast(state.online ? ('Erro ao atualizar: ' + e.message) : 'Sem conexão com a nuvem. Tente de novo em instantes.');
+      }
     };
     $('btn-sair').onclick = function () {
       confirmar('Sair da conta?', async function () { await sb.auth.signOut(); });
@@ -1292,9 +1297,13 @@
     });
     window.addEventListener('offline', function () { state.online = false; aplicarModoOffline(); });
     document.addEventListener('visibilitychange', function () {
-      if (document.visibilityState === 'visible' && state.online && state.pronto) {
-        carregarTudo().then(function () { renderTudo(); renderAjustes(); }).catch(function () {});
-      }
+      if (document.visibilityState !== 'visible' || !state.pronto) return;
+      // Sempre tenta buscar de novo ao voltar para o app: se a nuvem voltou
+      // (ex.: projeto reativado), ele se reconecta sozinho.
+      comTempoLimite(carregarTudo(), 15000).then(function () {
+        if (!state.online) { state.online = true; aplicarModoOffline(); toast('Conectado!'); }
+        renderTudo(); renderAjustes();
+      }).catch(function () {});
     });
   }
 
