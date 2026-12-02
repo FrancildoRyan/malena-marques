@@ -16,6 +16,16 @@
 </head>
 <body>
 
+<!-- ========================= TELA: CARREGANDO ========================= -->
+<section id="tela-carregando" class="tela-central">
+  <div class="cartao-central">
+    <div class="marca"><div class="marca-bolinha">M</div><div>
+      <div class="titulo">Malena Marques</div>
+      <div class="subtitulo">Carregando seus dados…</div>
+    </div></div>
+  </div>
+</section>
+
 <!-- ===================== TELA: CONFIGURAÇÃO PENDENTE ===================== -->
 <section id="tela-config" class="tela-central oculto">
   <div class="cartao-central">
@@ -26,6 +36,26 @@
       <b>SUPABASE_ANON_KEY</b> com os dados do seu projeto Supabase.
       O passo a passo está no <b>README.md</b>.
     </p>
+  </div>
+</section>
+
+<!-- ===================== TELA: SEM CONEXÃO COM A NUVEM ===================== -->
+<section id="tela-nuvem" class="tela-central oculto">
+  <div class="cartao-central">
+    <div class="marca"><div class="marca-bolinha">M</div><div><div class="titulo">Sem conexão com a nuvem</div></div></div>
+    <p class="subtitulo">Não conseguimos falar com o servidor dos dados.</p>
+    <p style="font-size:14px;line-height:1.5">
+      Isso costuma acontecer quando o aparelho está <b>sem internet</b> ou quando o
+      projeto no <b>Supabase</b> está <b>pausado por inatividade</b>.
+      Verifique a conexão e toque em <b>Tentar novamente</b>.
+      Se continuar, o projeto precisa ser <b>reativado</b> no painel do Supabase.
+    </p>
+    <p style="font-size:14px;line-height:1.5;margin-top:10px">
+      Seus dados <b>não foram perdidos</b> — eles continuam guardados na nuvem.
+    </p>
+    <div style="height:18px"></div>
+    <button class="btn" style="width:100%" id="nuvem-tentar">Tentar novamente</button>
+    <div id="nuvem-msg" class="aviso erro oculto" style="border-radius:10px;margin-top:12px"></div>
   </div>
 </section>
 

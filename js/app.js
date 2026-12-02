@@ -29,6 +29,15 @@
 
   // ------------------------------ utilidades ------------------------------
   function $(id) { return document.getElementById(id); }
+
+  // Rejeita depois de ms se a promessa não terminar. A nuvem pode "pendurar"
+  // quando o projeto está fora do ar; sem limite, o app ficava em branco.
+  function comTempoLimite(promessa, ms) {
+    return Promise.race([
+      promessa,
+      new Promise(function (_, rejeitar) { setTimeout(function () { rejeitar(new Error('tempo esgotado')); }, ms); })
+    ]);
+  }
   function esc(s) {
     return String(s == null ? '' : s)
       .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
@@ -109,7 +118,7 @@
   }
 
   function mostrarTela(id) {
-    ['tela-config', 'tela-login', 'tela-app'].forEach(function (t) {
+    ['tela-carregando', 'tela-config', 'tela-nuvem', 'tela-login', 'tela-app'].forEach(function (t) {
       $(t).classList.toggle('oculto', t !== id);
     });
   }
@@ -1277,7 +1286,10 @@
       else if ((d = t.dataset.pagarFin)) pagarFin(d);
     });
 
-    window.addEventListener('online', function () { state.online = true; aplicarModoOffline(); toast('Conectado!'); });
+    window.addEventListener('online', function () {
+      state.online = true; aplicarModoOffline(); toast('Conectado!');
+      if (state.pronto) carregarTudo().then(function () { renderTudo(); renderAjustes(); }).catch(function () {});
+    });
     window.addEventListener('offline', function () { state.online = false; aplicarModoOffline(); });
     document.addEventListener('visibilitychange', function () {
       if (document.visibilityState === 'visible' && state.online && state.pronto) {
@@ -1391,6 +1403,51 @@
     });
   }
 
+  // --------------------- nuvem fora do ar / última sessão ------------------
+  // Chave onde o supabase-js guarda a sessão (sb-<projeto>-auth-token).
+  function sessaoSalva() {
+    try {
+      for (var i = 0; i < localStorage.length; i++) {
+        var k = localStorage.key(i);
+        if (!k || !/^sb-.*-auth-token$/.test(k)) continue;
+        var d = JSON.parse(localStorage.getItem(k) || '{}');
+        var u = d && (d.user || (d.currentSession && d.currentSession.user));
+        if (u && u.email) return u;
+      }
+    } catch (e) { /* ignora */ }
+    return null;
+  }
+
+  function temSnapshot() {
+    try {
+      var d = JSON.parse(localStorage.getItem(SNAP_KEY) || '{}');
+      return !!(d && ((d.clientes || []).length || (d.agendamentos || []).length ||
+        (d.procedimentos || []).length || (d.lancamentos || []).length));
+    } catch (e) { return false; }
+  }
+
+  // Entra mostrando o que já está salvo no aparelho, sem depender da nuvem.
+  // Evita a tela em branco quando o servidor não responde (ex.: projeto pausado).
+  async function entrarSemNuvem() {
+    usuario = sessaoSalva();
+    if (!usuario || !temSnapshot()) { mostrarTela('tela-nuvem'); return; }
+    state.online = false;
+    $('app-usuario').textContent = usuario.email || '';
+    mostrarTela('tela-app');
+    carregarSnapshot();
+    renderTudo();
+    renderAjustes();
+    limparFormAgenda();
+    state.pronto = true;
+    aplicarModoOffline();
+    toast('Sem conexão com a nuvem — mostrando os últimos dados salvos. Toque em "Atualizar" quando voltar.', 6500);
+  }
+
+  function ligarTelaNuvem() {
+    var b = $('nuvem-tentar');
+    if (b) b.onclick = function () { b.disabled = true; b.textContent = 'Tentando...'; location.reload(); };
+  }
+
   // -------------------------------- login ---------------------------------
   function ligarLogin() {
     // Lembra o e-mail do último acesso (guardado só no aparelho, nunca no site).
@@ -1414,7 +1471,7 @@
     mostrarTela('tela-app');
     carregarSnapshot(); renderTudo();
     if (state.online) {
-      try { await carregarTudo(); renderTudo(); } catch (e) { toast('Erro ao carregar: ' + e.message); }
+      try { await comTempoLimite(carregarTudo(), 15000); renderTudo(); } catch (e) { toast('Erro ao carregar: ' + e.message); }
     }
     renderAjustes();
     limparFormAgenda();
@@ -1563,10 +1620,22 @@
       mostrarTela('tela-config');
       return;
     }
+    ligarTelaNuvem();
     sb = window.supabase.createClient(CFG.SUPABASE_URL, CFG.SUPABASE_ANON_KEY);
 
-    var s = await sb.auth.getSession();
-    await aoEntrar(s.data.session);
+    // Lê a sessão salva tolerando a nuvem fora do ar: se o token venceu, o
+    // supabase-js tenta renová-lo e lança erro — isso deixava o app em branco.
+    // Agora caímos no modo offline (últimos dados salvos no aparelho).
+    var sessao = null, nuvemOk = true;
+    try {
+      var s = await comTempoLimite(sb.auth.getSession(), 8000);
+      sessao = (s && s.data) ? s.data.session : null;
+    } catch (e) {
+      nuvemOk = false;
+    }
+    if (!nuvemOk || (!sessao && sessaoSalva())) { await entrarSemNuvem(); return; }
+
+    await aoEntrar(sessao);
 
     sb.auth.onAuthStateChange(function (_ev, sessao) { aoEntrar(sessao); });
 
@@ -1575,5 +1644,12 @@
     }
   }
 
-  document.addEventListener('DOMContentLoaded', init);
+  document.addEventListener('DOMContentLoaded', function () {
+    init().catch(function (e) {
+      try { console.error('Falha ao iniciar:', e); } catch (_) {}
+      // Nunca deixa a tela em branco: mostra os dados locais ou um aviso claro.
+      if (sessaoSalva() && temSnapshot()) entrarSemNuvem();
+      else mostrarTela('tela-nuvem');
+    });
+  });
 })();
