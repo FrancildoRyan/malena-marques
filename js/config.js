@@ -49,6 +49,9 @@ window.CONFIG = {
   RECEBIMENTOS: ["Direto", "Salão"],
   COMISSAO_SALAO: 30,
 
+  // Produtos: comissão que fica com ela em cada venda (o resto é do salão).
+  COMISSAO_PRODUTO: 10,
+
   // Taxas de cartão padrão (%). Editáveis dentro do app, na aba Ajustes.
   // O crédito tem um percentual para CADA número de parcelas (1x = à vista).
   TAXAS_CARTAO: {

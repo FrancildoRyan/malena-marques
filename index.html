@@ -95,6 +95,7 @@
       <button class="aba ativa" data-tab="agenda">Agenda</button>
       <button class="aba" data-tab="clientes">Clientes</button>
       <button class="aba" data-tab="procedimentos">Procedimentos</button>
+      <button class="aba" data-tab="produtos">Produtos</button>
       <button class="aba" data-tab="financeiro">Financeiro</button>
       <button class="aba" data-tab="ajustes">Ajustes</button>
       <button class="aba" data-tab="backup">Backup</button>
@@ -266,6 +267,104 @@
       <div class="cartao">
         <h2>Meus procedimentos</h2>
         <div id="lista-procedimentos"></div>
+      </div>
+    </section>
+
+    <!-- ---------------------------- PRODUTOS ---------------------------- -->
+    <section id="tab-produtos" class="oculto">
+      <div class="cartao filtro">
+        <button type="button" class="btn-mini dia-seta" id="prod-mes-ant" title="Mês anterior">&#9664;</button>
+        <select id="prod-mes" aria-label="Mês"></select>
+        <button type="button" class="btn-mini dia-seta" id="prod-mes-prox" title="Próximo mês">&#9654;</button>
+      </div>
+
+      <div class="resumos">
+        <div class="resumo"><div class="rot">Vendido no mês</div><div class="val" id="prod-vendido">R$ 0,00</div></div>
+        <div class="resumo"><div class="rot">Sua comissão (10%)</div><div class="val valor receita" id="prod-comissao">R$ 0,00</div></div>
+        <div class="resumo"><div class="rot">Fica com o salão</div><div class="val" id="prod-salao">R$ 0,00</div></div>
+      </div>
+
+      <div class="sub-abas" id="prod-filtro">
+        <button type="button" class="sub-aba ativa" data-prod-pane="vendas">Vendas <span class="cont" id="cont-vendas">0</span></button>
+        <button type="button" class="sub-aba" data-prod-pane="catalogo">Meus produtos <span class="cont" id="cont-catalogo">0</span></button>
+      </div>
+
+      <div id="prod-pane-vendas">
+        <div class="cartao">
+          <h2 id="venda-form-titulo">Nova venda de produto</h2>
+          <p class="ajuda">Registre quando vender um produto (com ou sem atendimento). Escreva <b>para quem</b> você vendeu.</p>
+          <form id="form-venda">
+            <input type="hidden" id="venda-id">
+            <div class="grade">
+              <div class="combo grade-larga">
+                <label for="venda-produto">Produto</label>
+                <input type="text" id="venda-produto" list="lista-produtos" placeholder="Digite para buscar o produto..." autocomplete="off">
+              </div>
+              <div class="combo">
+                <label for="venda-cliente">Para quem?</label>
+                <input type="text" id="venda-cliente" list="lista-pessoas" placeholder="Digite o nome da cliente..." autocomplete="off">
+              </div>
+              <div>
+                <label for="venda-data">Data</label>
+                <input type="date" id="venda-data">
+              </div>
+              <div>
+                <label for="venda-qtd">Quantidade</label>
+                <input type="text" id="venda-qtd" inputmode="numeric" placeholder="1">
+              </div>
+              <div>
+                <label for="venda-valor">Valor (R$)</label>
+                <input type="text" id="venda-valor" inputmode="decimal" placeholder="0,00">
+              </div>
+            </div>
+            <div id="venda-taxa" class="taxa-info oculto"></div>
+            <div style="height:14px"></div>
+            <div class="linha">
+              <button type="submit" class="btn" id="venda-salvar">Adicionar venda</button>
+              <button type="button" class="btn-sec oculto" id="venda-cancelar">Cancelar edição</button>
+            </div>
+          </form>
+        </div>
+
+        <div class="cartao">
+          <h2>Vendas do mês</h2>
+          <input type="text" id="venda-busca" placeholder="Buscar por produto ou cliente..." style="margin-bottom:8px">
+          <div id="lista-vendas"></div>
+        </div>
+
+        <div class="cartao">
+          <h2>Como entra no seu dinheiro</h2>
+          <p class="ajuda">As comissões de produtos entram no <b>A receber do salão</b>, junto com a <b>quinzena</b>, e aparecem no <b>Financeiro</b> e no <b>fechamento do mês</b>.</p>
+        </div>
+      </div>
+
+      <div id="prod-pane-catalogo" class="oculto">
+        <div class="cartao">
+          <h2 id="prod-cat-form-titulo">Novo produto</h2>
+          <p class="ajuda">Cadastre os produtos que você vende. A comissão é fixa: <b>10% para você</b>, o restante fica com o salão.</p>
+          <form id="form-prod-cat">
+            <input type="hidden" id="prod-cat-id">
+            <div class="grade">
+              <div class="grade-larga">
+                <label for="prod-cat-nome">Nome</label>
+                <input type="text" id="prod-cat-nome" placeholder="Ex: Óleo para cutícula" required>
+              </div>
+              <div>
+                <label for="prod-cat-valor">Valor (R$)</label>
+                <input type="text" id="prod-cat-valor" inputmode="decimal" placeholder="0,00">
+              </div>
+            </div>
+            <div style="height:14px"></div>
+            <div class="linha">
+              <button type="submit" class="btn" id="prod-cat-salvar">Salvar produto</button>
+              <button type="button" class="btn-sec oculto" id="prod-cat-cancelar">Cancelar edição</button>
+            </div>
+          </form>
+        </div>
+        <div class="cartao">
+          <h2>Meus produtos</h2>
+          <div id="lista-catalogo"></div>
+        </div>
       </div>
     </section>
 
@@ -442,6 +541,7 @@
 </section>
 
 <!-- ============================== MODAL ============================== -->
+<datalist id="lista-produtos"></datalist>
 <div id="modal" class="modal-fundo oculto">
   <div class="modal-caixa">
     <p id="modal-msg">Tem certeza?</p>

@@ -19,11 +19,14 @@
     agendamentos: [],
     lancamentos: [],
     procedimentos: [],
+    produtos: [],
+    vendas: [],
     itensAgenda: [],
     filtroAgenda: 'agendados',
     diaAgenda: null,
     ajustes: null,
     filtroMes: '',
+    mesProdutos: null,
     online: navigator.onLine,
     pronto: false
   };
@@ -794,7 +797,8 @@
     var out = {
       bruto: 0, taxas: 0, comissoes: 0, liquido: 0, aReceber: 0, despesas: 0,
       qtdAtend: 0, descTotal: 0, descQtd: 0, ticket: 0,
-      porForma: {}, porCliente: {}, porProc: {}, receb: [], desp: []
+      produtosVendidos: 0, comissoesProdutos: 0,
+      porForma: {}, porCliente: {}, porProc: {}, porProduto: {}, receb: [], desp: []
     };
     function soma(dest, chave, v) { dest[chave] = (dest[chave] || 0) + v; }
 
@@ -850,11 +854,26 @@
       }
     });
 
+    // Vendas de produtos: a comissão (10%) é a receita dela; o resto é do salão.
+    state.vendas.forEach(function (v) {
+      if (!noPeriodo(v.data)) return;
+      var com = v.comissao_centavos || 0;
+      out.produtosVendidos += (v.valor_centavos || 0);
+      out.comissoesProdutos += com;
+      soma(out.porProduto, v.produto_nome || '(sem produto)', com);
+      if (v.pago) {
+        out.bruto += com; out.liquido += com;
+        soma(out.porCliente, (v.cliente_nome || '').trim() || '(sem cliente)', com);
+      } else {
+        out.aReceber += com;
+      }
+      out.receb.push({ tipo: 'venda', obj: v });
+    });
+
     out.lucro = out.liquido - out.despesas;
     out.ticket = out.qtdAtend ? Math.round(out.liquido / out.qtdAtend) : 0;
     return out;
   }
-
   function linhasFechamento(r) {
     return [
       ['Atendimentos pagos', r.qtdAtend + (r.qtdAtend === 1 ? ' atendimento' : ' atendimentos')],
@@ -865,6 +884,8 @@
       ['A receber', brl(r.aReceber)],
       ['(–) Despesas pagas', brl(r.despesas)],
       ['(=) Lucro do mês', brl(r.lucro)],
+      ['Produtos vendidos (mês)', brl(r.produtosVendidos)],
+      ['Comissões de produtos', brl(r.comissoesProdutos)],
       ['Ticket médio (líquido)', brl(r.ticket)],
       ['Descontos concedidos', brl(r.descTotal) + (r.descQtd ? ' (' + r.descQtd + 'x)' : '')]
     ];
@@ -1009,6 +1030,242 @@
     renderFinanceiro();
   }
 
+  // ------------------------------ produtos --------------------------------
+  function comissaoProdutoPct() { return (CFG.COMISSAO_PRODUTO != null ? CFG.COMISSAO_PRODUTO : 10); }
+  function produtoPor(nome) { return state.produtos.find(function (p) { return p.nome === (nome || '').trim(); }); }
+  function mesProdutosAtual() {
+    if (!state.mesProdutos) state.mesProdutos = mesDe(hojeISO());
+    return state.mesProdutos;
+  }
+  function abrirProdPane(pane) {
+    document.querySelectorAll('[data-prod-pane]').forEach(function (b) { b.classList.toggle('ativa', b.dataset.prodPane === pane); });
+    if ($('prod-pane-vendas')) $('prod-pane-vendas').classList.toggle('oculto', pane !== 'vendas');
+    if ($('prod-pane-catalogo')) $('prod-pane-catalogo').classList.toggle('oculto', pane !== 'catalogo');
+  }
+
+  function renderProdutos() {
+    if (!$('prod-mes')) return;
+    var f = mesProdutosAtual();
+    var meses = {};
+    state.vendas.forEach(function (v) { if (v.data) meses[mesDe(v.data)] = 1; });
+    meses[mesDe(hojeISO())] = 1;
+    if (f) meses[f] = 1;
+    var listaMeses = Object.keys(meses).sort().reverse();
+    var sel = $('prod-mes');
+    sel.innerHTML = '';
+    listaMeses.forEach(function (m) { sel.appendChild(op(m, rotulo(m))); });
+    sel.value = f;
+
+    var doMes = state.vendas.filter(function (v) { return !f || mesDe(v.data) === f; });
+    var vendido = 0, comissao = 0;
+    doMes.forEach(function (v) { vendido += v.valor_centavos || 0; comissao += v.comissao_centavos || 0; });
+    $('prod-vendido').textContent = brl(vendido);
+    $('prod-comissao').textContent = brl(comissao);
+    $('prod-salao').textContent = brl(vendido - comissao);
+    if ($('cont-vendas')) $('cont-vendas').textContent = doMes.length;
+
+    renderVendasMes();
+    renderCatalogoProdutos();
+    renderDatalistProdutos();
+  }
+
+  function renderVendasMes() {
+    var el = $('lista-vendas');
+    if (!el) return;
+    var f = mesProdutosAtual();
+    var busca = ($('venda-busca') ? $('venda-busca').value : '').trim().toLowerCase();
+    var lista = state.vendas.filter(function (v) {
+      if (f && mesDe(v.data) !== f) return false;
+      if (busca && (String(v.produto_nome || '') + ' ' + String(v.cliente_nome || '')).toLowerCase().indexOf(busca) < 0) return false;
+      return true;
+    }).sort(function (a, b) { return String(b.data || '').localeCompare(String(a.data || '')); });
+    if (!lista.length) { el.innerHTML = '<div class="vazio">Nenhuma venda no período.</div>'; return; }
+    el.innerHTML = lista.map(function (v) {
+      return '<div class="venda">' +
+        '<div class="ico">🛍️</div>' +
+        '<div class="corpo">' +
+          '<div class="nome">' + esc(v.produto_nome || '') + ((v.qtd || 1) > 1 ? ' <span class="chip-prod">&times;' + v.qtd + '</span>' : '') + '</div>' +
+          '<div class="meta">para <b>' + esc(v.cliente_nome || '(sem cliente)') + '</b> &bull; ' + brData(v.data) + '</div>' +
+        '</div>' +
+        '<div class="dir">' +
+          '<div class="preco">' + brl(v.valor_centavos || 0) + '</div>' +
+          '<div class="comis">comissão ' + brl(v.comissao_centavos || 0) + (v.pago ? ' &bull; recebido' : '') + '</div>' +
+        '</div>' +
+        '<div class="acoes">' +
+          (v.pago ? '' : '<button class="btn-mini verde" data-receber-venda="' + v.id + '">Receber</button>') +
+          '<button class="btn-mini verde" data-editar-venda="' + v.id + '">Editar</button>' +
+          '<button class="btn-mini vermelho" data-excluir-venda="' + v.id + '">Excluir</button>' +
+        '</div>' +
+      '</div>';
+    }).join('');
+  }
+
+  function renderCatalogoProdutos() {
+    var el = $('lista-catalogo');
+    if (!el) return;
+    var lista = state.produtos.slice().sort(function (a, b) { return (a.nome || '').localeCompare(b.nome || ''); });
+    if ($('cont-catalogo')) $('cont-catalogo').textContent = lista.length;
+    if (!lista.length) { el.innerHTML = '<div class="vazio">Nenhum produto cadastrado. Cadastre acima o que você costuma vender.</div>'; return; }
+    el.innerHTML = lista.map(function (p) {
+      var com = Math.round((p.valor_centavos || 0) * comissaoProdutoPct() / 100);
+      return '<div class="venda">' +
+        '<div class="ico">🧴</div>' +
+        '<div class="corpo"><div class="nome">' + esc(p.nome) + '</div>' +
+        '<div class="meta">Sua comissão: ' + brl(com) + ' por unidade</div></div>' +
+        '<div class="dir"><div class="preco">' + brl(p.valor_centavos || 0) + '</div></div>' +
+        '<div class="acoes">' +
+          '<button class="btn-mini verde" data-editar-cat="' + p.id + '">Editar</button>' +
+          '<button class="btn-mini vermelho" data-excluir-cat="' + p.id + '">Excluir</button>' +
+        '</div>' +
+      '</div>';
+    }).join('');
+  }
+
+  function renderDatalistProdutos() {
+    var dl = $('lista-produtos');
+    if (!dl) return;
+    dl.innerHTML = state.produtos.map(function (p) { return '<option value="' + esc(p.nome) + '"></option>'; }).join('');
+  }
+
+  function limparFormVenda() {
+    $('venda-id').value = '';
+    $('form-venda').reset();
+    $('venda-data').value = hojeISO();
+    $('venda-qtd').value = '1';
+    $('venda-form-titulo').textContent = 'Nova venda de produto';
+    $('venda-salvar').textContent = 'Adicionar venda';
+    $('venda-cancelar').classList.add('oculto');
+    atualizarTaxaVenda();
+  }
+  function atualizarTaxaVenda() {
+    var box = $('venda-taxa');
+    if (!box) return;
+    var total = parseMoeda($('venda-valor').value);
+    if (total <= 0) { box.classList.add('oculto'); box.innerHTML = ''; return; }
+    var pct = comissaoProdutoPct();
+    var com = Math.round(total * pct / 100);
+    box.classList.remove('oculto');
+    box.innerHTML = 'Sua comissão <b>' + numFmt(pct) + '%</b> = <b>' + brl(com) + '</b> &bull; fica com o salão ' + brl(total - com);
+  }
+  function autoValorVenda() {
+    var p = produtoPor($('venda-produto').value);
+    if (!p) return;
+    var q = Math.max(1, parseInt($('venda-qtd').value, 10) || 1);
+    $('venda-valor').value = moedaInput((p.valor_centavos || 0) * q);
+    atualizarTaxaVenda();
+  }
+  async function salvarVenda(ev) {
+    ev.preventDefault();
+    if (!state.online) return toast('Sem internet — não foi possível salvar.');
+    var produto = $('venda-produto').value.trim();
+    if (!produto) return toast('Escolha ou digite o produto.');
+    var total = parseMoeda($('venda-valor').value);
+    if (total <= 0) return toast('Coloque o valor da venda.');
+    var id = $('venda-id').value;
+    var pct = comissaoProdutoPct();
+    var dados = {
+      data: $('venda-data').value || hojeISO(),
+      produto_nome: produto,
+      cliente_nome: $('venda-cliente').value.trim(),
+      qtd: Math.max(1, parseInt($('venda-qtd').value, 10) || 1),
+      valor_centavos: total,
+      comissao_pct: pct,
+      comissao_centavos: Math.round(total * pct / 100)
+    };
+    var r = await gravar(function () {
+      return id ? sb.from('vendas').update(dados).eq('id', id) : sb.from('vendas').insert(dados);
+    });
+    if (r.error) {
+      if (r.error.code === '42P01' || /does not exist|relation|schema cache/i.test(r.error.message || ''))
+        return toast('Falta criar a tabela de vendas. Rode o SQL (sql/schema-produtos.sql) no Supabase.');
+      return toast('Erro ao salvar: ' + r.error.message);
+    }
+    var eraEdicao = !!id;
+    limparFormVenda();
+    await carregarTudo();
+    state.mesProdutos = mesDe(dados.data);
+    renderTudo();
+    toast(eraEdicao ? 'Venda atualizada!' : 'Venda registrada!');
+  }
+  function editarVenda(id) {
+    var v = state.vendas.find(function (x) { return x.id === id; }); if (!v) return;
+    $('venda-id').value = v.id;
+    $('venda-produto').value = v.produto_nome || '';
+    $('venda-cliente').value = v.cliente_nome || '';
+    $('venda-data').value = v.data || hojeISO();
+    $('venda-qtd').value = v.qtd || 1;
+    $('venda-valor').value = moedaInput(v.valor_centavos || 0);
+    $('venda-form-titulo').textContent = 'Editar venda';
+    $('venda-salvar').textContent = 'Salvar alterações';
+    $('venda-cancelar').classList.remove('oculto');
+    atualizarTaxaVenda();
+    abrirProdPane('vendas');
+    abrirAba('produtos');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+  function excluirVenda(id) {
+    confirmar('Excluir esta venda?', async function () {
+      var r = await gravar(function () { return sb.from('vendas').delete().eq('id', id); });
+      if (r.error) return toast('Erro: ' + r.error.message);
+      await carregarTudo(); renderTudo(); toast('Venda excluída.');
+    });
+  }
+  function marcarVendaPaga(id, pago) {
+    gravar(function () { return sb.from('vendas').update({ pago: pago, recebido_em: pago ? hojeISO() : null }).eq('id', id); }).then(async function (r) {
+      if (r.error) return toast('Erro: ' + r.error.message);
+      await carregarTudo(); renderTudo();
+      toast(pago ? 'Comissão recebida!' : 'Marcada como a receber.');
+    });
+  }
+  function prodIrMes(delta) { state.mesProdutos = deslocarMes(mesProdutosAtual(), delta); renderProdutos(); }
+
+  function limparFormProdutoCat() {
+    $('prod-cat-id').value = '';
+    $('form-prod-cat').reset();
+    $('prod-cat-form-titulo').textContent = 'Novo produto';
+    $('prod-cat-salvar').textContent = 'Salvar produto';
+    $('prod-cat-cancelar').classList.add('oculto');
+  }
+  async function salvarProdutoCat(ev) {
+    ev.preventDefault();
+    if (!state.online) return toast('Sem internet — não foi possível salvar.');
+    var nome = $('prod-cat-nome').value.trim();
+    if (!nome) return toast('Dê um nome ao produto.');
+    var id = $('prod-cat-id').value;
+    var dados = { nome: nome, valor_centavos: parseMoeda($('prod-cat-valor').value) };
+    var r = await gravar(function () {
+      return id ? sb.from('produtos').update(dados).eq('id', id) : sb.from('produtos').insert(dados);
+    });
+    if (r.error) {
+      if (r.error.code === '42P01' || /does not exist|relation|schema cache/i.test(r.error.message || ''))
+        return toast('Falta criar a tabela de produtos. Rode o SQL (sql/schema-produtos.sql) no Supabase.');
+      return toast('Erro ao salvar: ' + r.error.message);
+    }
+    var eraEdicao = !!id;
+    limparFormProdutoCat();
+    await carregarTudo(); renderTudo();
+    toast(eraEdicao ? 'Produto atualizado!' : 'Produto salvo!');
+  }
+  function editarProdutoCat(id) {
+    var p = state.produtos.find(function (x) { return x.id === id; }); if (!p) return;
+    $('prod-cat-id').value = p.id;
+    $('prod-cat-nome').value = p.nome || '';
+    $('prod-cat-valor').value = moedaInput(p.valor_centavos || 0);
+    $('prod-cat-form-titulo').textContent = 'Editar produto';
+    $('prod-cat-salvar').textContent = 'Salvar alterações';
+    $('prod-cat-cancelar').classList.remove('oculto');
+    abrirProdPane('catalogo');
+    abrirAba('produtos');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+  function excluirProdutoCat(id) {
+    confirmar('Excluir este produto do cadastro? As vendas já lançadas continuam guardadas.', async function () {
+      var r = await gravar(function () { return sb.from('produtos').delete().eq('id', id); });
+      if (r.error) return toast('Erro: ' + r.error.message);
+      await carregarTudo(); renderTudo(); toast('Produto excluído.');
+    });
+  }
+
   function renderQuinzenas() {
     var f = state.filtroMes;
     function noPeriodo(d) { return !f || mesDe(d) === f; }
@@ -1017,18 +1274,30 @@
       if (!ehSalao(a.recebimento) || a.pago || a.status === 'Cancelado' || !noPeriodo(a.data)) return;
       var q = quinzenaDe(a.data);
       if (!q) return;
-      var g = grupos[q] || (grupos[q] = { total: 0, qtd: 0, ids: [] });
+      var g = grupos[q] || (grupos[q] = { total: 0, qtd: 0, vqtd: 0 });
       g.total += (a.valor_liquido != null && a.valor_liquido > 0) ? a.valor_liquido : (a.valor_centavos || 0);
-      g.qtd++; g.ids.push(a.id);
+      g.qtd++;
+    });
+    // Comissões de produtos também entram na quinzena (10% fica com ela).
+    state.vendas.forEach(function (v) {
+      if (v.pago || !noPeriodo(v.data)) return;
+      var q = quinzenaDe(v.data);
+      if (!q) return;
+      var g = grupos[q] || (grupos[q] = { total: 0, qtd: 0, vqtd: 0 });
+      g.total += (v.comissao_centavos || 0);
+      g.vqtd++;
     });
     var chaves = Object.keys(grupos).sort().reverse();
     var el = $('lista-quinzenas');
     if (!chaves.length) { el.innerHTML = '<div class="vazio">Nada a receber do salão.</div>'; return; }
     el.innerHTML = chaves.map(function (q) {
       var g = grupos[q];
+      var partes = [];
+      if (g.qtd) partes.push(g.qtd + ' atendimento' + (g.qtd > 1 ? 's' : ''));
+      if (g.vqtd) partes.push(g.vqtd + (g.vqtd > 1 ? ' vendas de produtos' : ' venda de produto'));
       return '<div class="item"><div class="info">' +
         '<div class="nome">' + rotuloQuinzena(q) + '</div>' +
-        '<div class="meta">' + g.qtd + ' atendimento' + (g.qtd > 1 ? 's' : '') + '  •  a receber <b>' + brl(g.total) + '</b></div>' +
+        '<div class="meta">' + partes.join('  •  ') + '  •  a receber <b>' + brl(g.total) + '</b></div>' +
         '</div><div class="acoes"><button class="btn-mini verde" data-receber-quinzena="' + q + '">Receber</button></div></div>';
     }).join('');
   }
@@ -1077,10 +1346,13 @@
     renderClientes();
     renderDatalistPessoas();
     renderAgenda();
+    renderProdutos();
     renderFinanceiro();
     $('backup-resumo').innerHTML =
       '<div class="meta">Clientes: <b>' + state.clientes.length + '</b></div>' +
       '<div class="meta">Procedimentos: <b>' + state.procedimentos.length + '</b></div>' +
+      '<div class="meta">Produtos: <b>' + state.produtos.length + '</b></div>' +
+      '<div class="meta">Vendas de produtos: <b>' + state.vendas.length + '</b></div>' +
       '<div class="meta">Atendimentos: <b>' + state.agendamentos.length + '</b></div>' +
       '<div class="meta">Despesas/receitas avulsas: <b>' + state.lancamentos.length + '</b></div>';
   }
@@ -1089,7 +1361,7 @@
   function aplicarModoOffline() {
     var off = !state.online;
     $('aviso-offline').classList.toggle('oculto', !off);
-    ['agenda-salvar', 'cliente-salvar', 'proc-salvar', 'fin-salvar', 'aj-salvar', 'btn-exportar', 'btn-exportar-csv'].forEach(function (id) {
+    ['agenda-salvar', 'cliente-salvar', 'proc-salvar', 'venda-salvar', 'prod-cat-salvar', 'fin-salvar', 'aj-salvar', 'btn-exportar', 'btn-exportar-csv'].forEach(function (id) {
       if ($(id)) $(id).disabled = off;
     });
     $('importar-arquivo').disabled = off;
@@ -1100,7 +1372,8 @@
     try {
       localStorage.setItem(SNAP_KEY, JSON.stringify({
         clientes: state.clientes, agendamentos: state.agendamentos,
-        lancamentos: state.lancamentos, procedimentos: state.procedimentos, ajustes: state.ajustes
+        lancamentos: state.lancamentos, procedimentos: state.procedimentos,
+        produtos: state.produtos, vendas: state.vendas, ajustes: state.ajustes
       }));
     } catch (e) { /* ignora cota */ }
   }
@@ -1111,6 +1384,8 @@
       state.agendamentos = d.agendamentos || [];
       state.lancamentos = d.lancamentos || [];
       state.procedimentos = d.procedimentos || [];
+      state.produtos = d.produtos || [];
+      state.vendas = d.vendas || [];
       if (d.ajustes) state.ajustes = d.ajustes;
     } catch (e) { /* ignora */ }
   }
@@ -1121,14 +1396,20 @@
       sb.from('clientes').select('*').order('nome', { ascending: true }),
       sb.from('agendamentos').select('*').order('data', { ascending: true }).order('horario', { ascending: true }),
       sb.from('lancamentos').select('*').order('data', { ascending: false }),
-      sb.from('procedimentos').select('*').order('nome', { ascending: true })
+      sb.from('procedimentos').select('*').order('nome', { ascending: true }),
+      // Produtos/vendas podem ainda não existir (antes de rodar o SQL). Não
+      // deixamos isso derrubar o app: se a tabela não existir, fica vazio.
+      sb.from('produtos').select('*').order('nome', { ascending: true }),
+      sb.from('vendas').select('*').order('data', { ascending: false })
     ]);
-    var erro = res.find(function (r) { return r.error; });
+    var erro = res.slice(0, 4).find(function (r) { return r.error; });
     if (erro) throw erro.error;
     state.clientes = res[0].data || [];
     state.agendamentos = res[1].data || [];
     state.lancamentos = res[2].data || [];
     state.procedimentos = res[3].data || [];
+    state.produtos = (!res[4].error && res[4].data) ? res[4].data : [];
+    state.vendas = (!res[5].error && res[5].data) ? res[5].data : [];
     if (!state.procedimentos.length && state.online) await semearProcedimentos();
     await carregarAjustes();
     salvarSnapshot();
@@ -1380,11 +1661,18 @@
     var ids = state.agendamentos.filter(function (a) {
       return ehSalao(a.recebimento) && !a.pago && a.status !== 'Cancelado' && quinzenaDe(a.data) === q;
     }).map(function (a) { return a.id; });
-    if (!ids.length) return;
+    var vIds = state.vendas.filter(function (v) {
+      return !v.pago && quinzenaDe(v.data) === q;
+    }).map(function (v) { return v.id; });
+    if (!ids.length && !vIds.length) return;
     confirmar('Confirmar que o salão já pagou a ' + rotuloQuinzena(q) + '?', async function () {
       for (var i = 0; i < ids.length; i++) {
         var r = await gravar(function () { return sb.from('agendamentos').update({ pago: true, status: 'Atendido', recebido_em: hojeISO() }).eq('id', ids[i]); });
         if (r.error) return toast('Erro: ' + r.error.message);
+      }
+      for (var j = 0; j < vIds.length; j++) {
+        var rv = await gravar(function () { return sb.from('vendas').update({ pago: true, recebido_em: hojeISO() }).eq('id', vIds[j]); });
+        if (rv.error) return toast('Erro: ' + rv.error.message);
       }
       await carregarTudo(); renderTudo();
       toast('Quinzena recebida!');
@@ -1465,8 +1753,9 @@
     setTimeout(function () { URL.revokeObjectURL(url); }, 2000);
   }
   function exportarJSON() {
-    var pacote = { app: CFG.APP_NOME || 'Clinica', versao: 3, geradoEm: new Date().toISOString(),
-      clientes: state.clientes, procedimentos: state.procedimentos, agendamentos: state.agendamentos, lancamentos: state.lancamentos, ajustes: state.ajustes };
+    var pacote = { app: CFG.APP_NOME || 'Clinica', versao: 4, geradoEm: new Date().toISOString(),
+      clientes: state.clientes, procedimentos: state.procedimentos, produtos: state.produtos,
+      agendamentos: state.agendamentos, vendas: state.vendas, lancamentos: state.lancamentos, ajustes: state.ajustes };
     baixar('backup-malena-' + hojeISO() + '.json', JSON.stringify(pacote, null, 2));
     toast('Backup exportado!');
   }
@@ -1480,6 +1769,10 @@
     state.lancamentos.forEach(function (l) {
       linhas.push([l.tipo || '', l.data || '', '', l.descricao || '', l.categoria || '', l.forma_pagamento || '',
         ((l.valor_previsto || 0) / 100).toFixed(2).replace('.', ','), '', ((l.valor_realizado || 0) / 100).toFixed(2).replace('.', ','), l.status || '']);
+    });
+    state.vendas.forEach(function (v) {
+      linhas.push(['Venda de produto', v.data || '', v.cliente_nome || '', (v.qtd || 1) > 1 ? (v.produto_nome || '') + ' x' + v.qtd : (v.produto_nome || ''), 'Produto', '',
+        ((v.valor_centavos || 0) / 100).toFixed(2).replace('.', ','), '', ((v.comissao_centavos || 0) / 100).toFixed(2).replace('.', ','), v.pago ? 'Pago' : 'A receber']);
     });
     var csv = linhas.map(function (c) { return c.map(function (v) { return '"' + String(v).replace(/"/g, '""') + '"'; }).join(';'); }).join('\r\n');
     baixar('financeiro-malena-' + hojeISO() + '.csv', '\ufeff' + csv, 'text/csv');
@@ -1504,6 +1797,9 @@
           if (r2.error) throw r2.error;
         }
         if ((d.lancamentos || []).length) { var r3 = await gravar(function () { return sb.from('lancamentos').upsert(d.lancamentos); }); if (r3.error) throw r3.error; }
+        // Produtos/vendas: só importa se as tabelas existirem (senão ignora).
+        if ((d.produtos || []).length) { var rpr = await gravar(function () { return sb.from('produtos').upsert(d.produtos); }); if (rpr.error && rpr.error.code !== '42P01') throw rpr.error; }
+        if ((d.vendas || []).length) { var rvd = await gravar(function () { return sb.from('vendas').upsert(d.vendas); }); if (rvd.error && rvd.error.code !== '42P01') throw rvd.error; }
         if (d.ajustes) { var r4 = await gravar(function () { return sb.from('ajustes').upsert(d.ajustes); }); if (r4.error) throw r4.error; }
         await carregarTudo(); renderTudo(); renderAjustes();
         toast('Backup importado!');
@@ -1517,8 +1813,8 @@
     if (!b) return;
     document.querySelectorAll('.aba').forEach(function (x) { x.classList.remove('ativa'); });
     b.classList.add('ativa');
-    ['agenda', 'clientes', 'procedimentos', 'financeiro', 'ajustes', 'backup'].forEach(function (t) {
-      $('tab-' + t).classList.toggle('oculto', t !== nome);
+    ['agenda', 'clientes', 'procedimentos', 'produtos', 'financeiro', 'ajustes', 'backup'].forEach(function (t) {
+      if ($('tab-' + t)) $('tab-' + t).classList.toggle('oculto', t !== nome);
     });
   }
 
@@ -1533,6 +1829,23 @@
 
     $('form-procedimento').onsubmit = salvarProcedimento;
     $('proc-cancelar').onclick = limparFormProcedimento;
+
+    // produtos / vendas
+    if ($('form-venda')) $('form-venda').onsubmit = salvarVenda;
+    if ($('venda-cancelar')) $('venda-cancelar').onclick = limparFormVenda;
+    if ($('venda-valor')) $('venda-valor').oninput = atualizarTaxaVenda;
+    if ($('venda-produto')) $('venda-produto').onchange = autoValorVenda;
+    if ($('venda-qtd')) $('venda-qtd').onchange = autoValorVenda;
+    if ($('venda-busca')) $('venda-busca').oninput = renderVendasMes;
+    if ($('form-prod-cat')) $('form-prod-cat').onsubmit = salvarProdutoCat;
+    if ($('prod-cat-cancelar')) $('prod-cat-cancelar').onclick = limparFormProdutoCat;
+    if ($('prod-mes')) $('prod-mes').onchange = function () { state.mesProdutos = $('prod-mes').value; renderProdutos(); };
+    if ($('prod-mes-ant')) $('prod-mes-ant').onclick = function () { prodIrMes(-1); };
+    if ($('prod-mes-prox')) $('prod-mes-prox').onclick = function () { prodIrMes(1); };
+    if ($('prod-filtro')) $('prod-filtro').addEventListener('click', function (ev) {
+      var b = ev.target.closest && ev.target.closest('[data-prod-pane]');
+      if (b) abrirProdPane(b.dataset.prodPane);
+    });
 
     $('form-agenda').onsubmit = salvarAgenda;
     $('agenda-cancelar').onclick = limparFormAgenda;
@@ -1605,6 +1918,11 @@
       else if ((d = t.dataset.editarFin)) editarFin(d);
       else if ((d = t.dataset.excluirFin)) excluirFin(d);
       else if ((d = t.dataset.pagarFin)) pagarFin(d);
+      else if ((d = t.dataset.editarVenda)) editarVenda(d);
+      else if ((d = t.dataset.excluirVenda)) excluirVenda(d);
+      else if ((d = t.dataset.receberVenda)) marcarVendaPaga(d, true);
+      else if ((d = t.dataset.editarCat)) editarProdutoCat(d);
+      else if ((d = t.dataset.excluirCat)) excluirProdutoCat(d);
     });
 
     window.addEventListener('online', function () {
@@ -1853,6 +2171,20 @@
         { id: 'l2', data: '2026-11-10', tipo: 'Despesa', categoria: 'Aluguel', descricao: 'Aluguel do espaço', profissional: '', forma_pagamento: '', valor_previsto: 80000, valor_realizado: 0, status: 'Pendente', obs: '' },
         { id: 'l3', data: '2026-11-14', tipo: 'Receita', categoria: 'Venda de produto', descricao: 'Venda de óleo para cutícula', profissional: 'Malena', forma_pagamento: 'Dinheiro', valor_previsto: 4500, valor_realizado: 4500, status: 'Pago', obs: '' }
       ],
+      produtos: [
+        { id: 'pr1', nome: 'Porcelana manutenção', valor_centavos: 23000 },
+        { id: 'pr2', nome: 'Reposição de unha', valor_centavos: 3200 },
+        { id: 'pr3', nome: 'Serum therapiste 30ml', valor_centavos: 6750 },
+        { id: 'pr4', nome: 'Gloss absolu anti frizz', valor_centavos: 8330 },
+        { id: 'pr5', nome: 'Masque extensioniste 200ml', valor_centavos: 8270 }
+      ],
+      vendas: [
+        { id: 'v1', data: '2026-11-03', produto_nome: 'Serum therapiste 30ml', cliente_nome: 'Patrícia Gomes', qtd: 1, valor_centavos: 6750, comissao_pct: 10, comissao_centavos: 675, pago: false },
+        { id: 'v2', data: '2026-11-05', produto_nome: 'Gloss absolu anti frizz', cliente_nome: 'Patrícia Gomes', qtd: 1, valor_centavos: 8330, comissao_pct: 10, comissao_centavos: 833, pago: false },
+        { id: 'v3', data: '2026-11-10', produto_nome: 'Porcelana manutenção', cliente_nome: 'Ana Beatriz', qtd: 1, valor_centavos: 23000, comissao_pct: 10, comissao_centavos: 2300, pago: true, recebido_em: '2026-11-15' },
+        { id: 'v4', data: '2026-11-12', produto_nome: 'Reposição de unha', cliente_nome: 'Ana Beatriz', qtd: 2, valor_centavos: 6400, comissao_pct: 10, comissao_centavos: 640, pago: false },
+        { id: 'v5', data: '2026-11-18', produto_nome: 'Masque extensioniste 200ml', cliente_nome: 'Fernanda Lima', qtd: 1, valor_centavos: 8270, comissao_pct: 10, comissao_centavos: 827, pago: false }
+      ],
       ajustes: [ajustes]
     };
     // Sincroniza a taxa dos atendimentos com a config atual (evita números "magicos")
@@ -1942,6 +2274,8 @@
     }
     // Financeiro abre no mês atual (mais um "mês por página"); pode trocar para outro.
     state.filtroMes = qs.has('mes') ? (qs.get('mes') || '') : mesDe(hojeISO());
+    if (qs.has('mesprod')) state.mesProdutos = qs.get('mesprod');
+    if (qs.has('prodpane') && typeof abrirProdPane === 'function') abrirProdPane(qs.get('prodpane'));
     if (qs.has('filtro')) state.filtroAgenda = qs.get('filtro') || 'todos';
 
     var demo = window.FORCAR_DEMO === true || qs.has('demo');

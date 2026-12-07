@@ -48,6 +48,17 @@ trocar de aparelho ou perder o tablet.
   os lançamentos continuam editáveis). Registra as **despesas** aqui.
 - **Procedimentos:** cadastro próprio (nome, **valor** e **tempo**). Na Agenda, ao
   adicionar o procedimento, o **valor já vem preenchido**.
+- **Produtos (vendas):** tela separada para registrar os **produtos vendidos** —
+  **produto**, **para quem** você vendeu, **data**, **quantidade** e **valor**. A
+  comissão é fixa: **10% para você**, o resto fica com o salão. Traz os cartões
+  **Vendido no mês**, **Sua comissão (10%)** e **Fica com o salão**, a lista de
+  **vendas do mês** (com busca) e o cadastro **Meus produtos** (nome + valor). As
+  comissões entram no **A receber do salão (quinzena)** junto com os atendimentos
+  e aparecem no **Financeiro** e no **fechamento do mês**. O valor da comissão
+  pode ser ajustado em `COMISSAO_PRODUTO` no `js/config.js`.
+  > Requer rodar **`sql/schema-produtos.sql`** uma vez no Supabase (cria as
+  > tabelas `produtos` e `vendas`). Antes disso, a aba abre vazia e avisa para
+  > rodar o SQL — o resto do app continua funcionando normalmente.
 - **Ajustes:** as **porcentagens do cartão** — débito e uma **tabela de crédito
   com o % para cada número de parcelas** (1x, 2x, 3x) — e a **comissão do salão
   (%)**, tudo editável dentro do app.
@@ -172,6 +183,7 @@ js/app.js               regras e telas
 js/vendor/supabase.js   biblioteca do Supabase (local, sem depender de CDN)
 icons/                  ícones do app
 sql/schema.sql          banco de dados (rode no Supabase)
+sql/schema-produtos.sql dados dos produtos/vendas (rode no Supabase)
 scripts/serve.js        servidor local para testar
 scripts/make-icons.ps1  gera os ícones
 scripts/build-previa.js gera previa/malena-previa.html (arquivo único de prévia)

@@ -257,8 +257,25 @@ h2 { font-size: 18px; margin-bottom: 12px; padding-left: 10px; border-left: 4px 
   background: #FBF0D8; color: #7A5A17; font-size: 11px; font-weight: 800; vertical-align: middle;
 }
 
-/* ------------------------- financeiro: fechamento ----------------------- */
-.fech-topo { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+/* --------------------------- produtos / vendas -------------------------- */
+.venda { display: flex; align-items: center; gap: 12px; padding: 12px 4px; border-bottom: 1px dashed var(--borda); }
+.venda:last-child { border-bottom: none; }
+.venda .ico {
+  flex: 0 0 auto; width: 42px; height: 42px; border-radius: 12px; display: grid; place-items: center;
+  background: #FBF0D8; color: #8A6A17; font-size: 20px;
+}
+.venda .corpo { flex: 1; min-width: 0; }
+.venda .nome { font-weight: 700; font-size: 15px; }
+.venda .meta { font-size: 13px; color: var(--suave); margin-top: 2px; }
+.venda .dir { text-align: right; flex: 0 0 auto; }
+.venda .preco { font-weight: 800; font-size: 15px; }
+.venda .comis { font-size: 12px; color: var(--verde); font-weight: 700; margin-top: 2px; }
+.chip-prod {
+  display: inline-block; margin-left: 6px; padding: 1px 8px; border-radius: 999px;
+  background: #F1E4E1; color: var(--suave); font-size: 11px; font-weight: 700;
+}
+
+/* ------------------------- financeiro: fechamento ----------------------- */.fech-topo { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .fech-linhas { margin-top: 10px; }
 .fech-linha {
   display: flex; justify-content: space-between; gap: 12px; padding: 9px 0;
