@@ -27,6 +27,7 @@
     diaAgenda: null,
     ajustes: null,
     filtroMes: '',
+    filtroReceb: 'todos',
     mesProdutos: null,
     online: navigator.onLine,
     pronto: false
@@ -937,12 +938,35 @@
     renderQuinzenas();
     renderFechamento(f, r);
 
-    // recebimentos (atendimentos + receitas avulsas)
+    // recebimentos (atendimentos + vendas + receitas avulsas), separando o
+    // que já foi recebido do que ainda está a receber.
+    function recebido(rr) {
+      var o = rr.obj;
+      if (rr.tipo === 'receita') return o.status === 'Pago';
+      return !!o.pago;
+    }
     var receb = r.receb.slice().sort(function (a, b) { return String(b.obj.data).localeCompare(String(a.obj.data)); });
+    var nReceb = 0, nAReceb = 0;
+    receb.forEach(function (rr) { if (recebido(rr)) nReceb++; else nAReceb++; });
+    var cRT = $('cont-receb-todos'), cRA = $('cont-receb-areceber'), cRR = $('cont-receb-recebidos');
+    if (cRT) cRT.textContent = receb.length;
+    if (cRA) cRA.textContent = nAReceb;
+    if (cRR) cRR.textContent = nReceb;
+    var boxR = $('receb-filtro');
+    if (boxR) [].forEach.call(boxR.querySelectorAll('.sub-aba'), function (b) {
+      b.classList.toggle('ativa', b.getAttribute('data-filtro-receb') === state.filtroReceb);
+    });
+    var recebVer = state.filtroReceb === 'recebidos' ? receb.filter(recebido)
+      : state.filtroReceb === 'areceber' ? receb.filter(function (rr) { return !recebido(rr); })
+      : receb;
     var elR = $('lista-recebimentos');
-    if (!receb.length) { elR.innerHTML = '<div class="vazio">Nada no período.</div>'; }
+    if (!recebVer.length) {
+      elR.innerHTML = '<div class="vazio">' + (state.filtroReceb === 'recebidos' ? 'Nada recebido no período.'
+        : state.filtroReceb === 'areceber' ? 'Nada a receber no período — tudo em dia!'
+        : 'Nada no período.') + '</div>';
+    }
     else {
-      elR.innerHTML = receb.map(function (rr) {
+      elR.innerHTML = recebVer.map(function (rr) {
         var o = rr.obj;
         if (rr.tipo === 'atendimento') {
           var cls = 'et-' + String(o.status || 'agendado').toLowerCase();
@@ -2095,6 +2119,8 @@
       var d;
       var sub = t.closest && t.closest('[data-filtro-agenda]');
       if (sub) { state.filtroAgenda = sub.getAttribute('data-filtro-agenda'); renderAgenda(); return; }
+      var subR = t.closest && t.closest('[data-filtro-receb]');
+      if (subR) { state.filtroReceb = subR.getAttribute('data-filtro-receb'); renderFinanceiro(); return; }
       if ((d = t.dataset.cliente)) selecionarCliente(d);
       else if ((d = t.dataset.procedimento)) adicionarItem(d);
       else if ((d = t.dataset.editarCliente)) editarCliente(d);
@@ -2475,6 +2501,8 @@
     if (qs.has('mesprod')) state.mesProdutos = qs.get('mesprod');
     if (qs.has('prodpane') && typeof abrirProdPane === 'function') abrirProdPane(qs.get('prodpane'));
     if (qs.has('filtro')) state.filtroAgenda = qs.get('filtro') || 'todos';
+    // Atalho de prévia: ?receb=todos|areceber|recebidos (aba de Recebimentos).
+    if (qs.has('receb')) state.filtroReceb = qs.get('receb') || 'todos';
 
     var demo = window.FORCAR_DEMO === true || qs.has('demo');
     if (demo) {
