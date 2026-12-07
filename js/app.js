@@ -953,6 +953,17 @@
             '</div><span class="etiqueta ' + cls + '">' + esc(o.status || 'Agendado') + '</span>' +
             '<div class="acoes">' + (o.pago ? '' : '<button class="btn-mini verde" data-pagar-agenda="' + o.id + '">Receber</button>') + '</div></div>';
         }
+        if (rr.tipo === 'venda') {
+          var prodTxt = itensDeVenda(o).map(function (i) {
+            return esc(i.nome) + ((i.qtd || 1) > 1 ? ' \u00d7' + i.qtd : '');
+          }).filter(Boolean).join(' + ');
+          return '<div class="item"><div class="info">' +
+            '<div class="nome">' + esc(o.cliente_nome || '(sem cliente)') + ' <span class="comanda-badge">venda</span></div>' +
+            '<div class="meta">' + brData(o.data) + '  •  ' + (prodTxt || 'Produtos') + '</div>' +
+            '<div class="pagamento">Venda ' + brl(o.valor_centavos || 0) + ' • <span class="liquido">comissão ' + brl(o.comissao_centavos || 0) + '</span>' + (o.pago ? ' (recebida)' : ' (a receber)') + '</div>' +
+            '</div><span class="etiqueta ' + (o.pago ? 'et-pago' : 'et-pendente') + '">' + (o.pago ? 'Recebida' : 'A receber') + '</span>' +
+            '<div class="acoes">' + (o.pago ? '' : '<button class="btn-mini verde" data-receber-venda="' + o.id + '">Receber</button>') + '</div></div>';
+        }
         var cls2 = 'et-' + String(o.status || 'pendente').toLowerCase();
         var val = o.valor_realizado || o.valor_previsto || 0;
         return '<div class="item"><div class="info">' +
