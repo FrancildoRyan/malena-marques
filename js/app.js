@@ -411,15 +411,21 @@
   function itensDe(a) {
     if (a && Array.isArray(a.itens) && a.itens.length) {
       return a.itens.map(function (i) {
-        return { nome: (i && i.nome) || '', valor_centavos: (i && i.valor_centavos) || 0, pessoa: (i && i.pessoa) || '' };
+        var q = parseInt(i && i.qtd, 10);
+        return {
+          nome: (i && i.nome) || '', valor_centavos: (i && i.valor_centavos) || 0,
+          pessoa: (i && i.pessoa) || '', qtd: (q > 0 ? q : 1)
+        };
       });
     }
     if (a && (a.procedimento || a.valor_bruto_centavos || a.valor_centavos)) {
       var v = (a.valor_bruto_centavos != null) ? a.valor_bruto_centavos : (a.valor_centavos || 0);
-      return [{ nome: a.procedimento || '', valor_centavos: v, pessoa: '' }];
+      return [{ nome: a.procedimento || '', valor_centavos: v, pessoa: '', qtd: 1 }];
     }
     return [];
   }
+  // Valor de uma linha do atendimento (valor da unidade × quantidade).
+  function valorLinha(i) { return (i.valor_centavos || 0) * (i.qtd || 1); }
   function nomesItens(a) {
     return itensDe(a).map(function (i) { return i.nome; }).filter(Boolean).join(' + ');
   }
@@ -433,17 +439,22 @@
     return out;
   }
   function ehComanda(a) { return pessoasDe(a).length > 1; }
+  // Nome do item já com a quantidade quando ela é maior que 1 (ex.: "Reposição de unha (2x)").
+  function nomeItemTxt(i) {
+    var q = i.qtd || 1;
+    return (i.nome || '') + (q > 1 ? ' (' + q + 'x)' : '');
+  }
   // Texto dos procedimentos. Se for comanda, agrupa por pessoa.
   function itensTxt(a) {
     var its = itensDe(a);
     if (!its.length) return '';
     var temPessoa = its.some(function (i) { return (i.pessoa || '').trim(); });
-    if (!temPessoa) return its.map(function (i) { return i.nome; }).filter(Boolean).join(' + ');
+    if (!temPessoa) return its.map(nomeItemTxt).filter(Boolean).join(' + ');
     var principal = (a.cliente_nome || '').trim();
     var grupos = {};
     its.forEach(function (i) {
       var k = (i.pessoa || '').trim() || principal || '—';
-      (grupos[k] = grupos[k] || []).push(i.nome);
+      (grupos[k] = grupos[k] || []).push(nomeItemTxt(i));
     });
     return Object.keys(grupos).map(function (k) {
       return k + ': ' + grupos[k].filter(Boolean).join(', ');
@@ -451,7 +462,7 @@
   }
   function duracaoItens(a) {
     var total = 0;
-    itensDe(a).forEach(function (i) { var p = procedimentoPor(i.nome); if (p && p.duracao_min) total += p.duracao_min; });
+    itensDe(a).forEach(function (i) { var p = procedimentoPor(i.nome); if (p && p.duracao_min) total += p.duracao_min * (i.qtd || 1); });
     return total;
   }
 
@@ -477,18 +488,34 @@
   }
 
   function somaItens() {
-    return state.itensAgenda.reduce(function (s, i) { return s + (i.valor_centavos || 0); }, 0);
+    return state.itensAgenda.reduce(function (s, i) { return s + valorLinha(i); }, 0);
+  }
+
+  // Mostra o "= R$ X" da linha (só quando a quantidade é maior que 1).
+  function refrescarSubtotal(t, idx) {
+    var i = state.itensAgenda[idx];
+    if (!i) return;
+    var row = (t && t.parentNode) || null;
+    var sub = row ? row.querySelector('.ip-sub') : null;
+    if (!sub) return;
+    var q = i.qtd || 1;
+    sub.textContent = q > 1 ? '= ' + brl(valorLinha(i)) : '';
+    sub.style.display = q > 1 ? '' : 'none';
   }
 
   function renderItensAgenda() {
     var box = $('agenda-itens');
     if (!state.itensAgenda.length) { box.innerHTML = ''; return; }
     box.innerHTML = state.itensAgenda.map(function (i, idx) {
+      var q = i.qtd || 1;
       return '<div class="item-proc">' +
         '<span class="ip-nome">' + esc(i.nome) + '</span>' +
         '<input class="ip-pessoa" data-pessoa="' + idx + '" list="lista-pessoas" value="' + esc(i.pessoa || '') +
           '" placeholder="para quem?" autocomplete="off" title="Comanda (mais de uma pessoa): escreva de quem é cada procedimento">' +
-        '<input class="ip-valor" data-idx="' + idx + '" inputmode="decimal" value="' + moedaInput(i.valor_centavos) + '">' +
+        '<input class="ip-qtd" data-qtd="' + idx + '" inputmode="numeric" value="' + q +
+          '" title="Quantidade — ex.: 2 unhas, 3 unhas (o valor soma sozinho)">' +
+        '<input class="ip-valor" data-idx="' + idx + '" inputmode="decimal" value="' + moedaInput(i.valor_centavos) + '" title="Valor de cada unidade">' +
+        '<span class="ip-sub" style="' + (q > 1 ? '' : 'display:none') + '">' + (q > 1 ? '= ' + brl(valorLinha(i)) : '') + '</span>' +
         '<button type="button" class="ip-x" data-remover-proc="' + idx + '" title="Remover">&times;</button>' +
         '</div>';
     }).join('');
@@ -511,7 +538,7 @@
       var pz = (state.itensAgenda[i].pessoa || '').trim();
       if (pz) { ultimaPessoa = pz; break; }
     }
-    state.itensAgenda.push({ nome: p ? p.nome : nome, valor_centavos: p ? (p.valor_centavos || 0) : 0, pessoa: ultimaPessoa });
+    state.itensAgenda.push({ nome: p ? p.nome : nome, valor_centavos: p ? (p.valor_centavos || 0) : 0, pessoa: ultimaPessoa, qtd: 1 });
     $('agenda-procedimento').value = '';
     $('agenda-procedimento-busca').value = '';
     $('agenda-procedimento-lista').classList.add('oculto');
@@ -529,6 +556,18 @@
   function atualizarValorItem(idx, centavos) {
     if (!state.itensAgenda[idx]) return;
     state.itensAgenda[idx].valor_centavos = centavos;
+    $('agenda-valor').value = moedaInput(somaItens());
+    atualizarTaxaInfo();
+  }
+
+  function atualizarQtdItem(idx, q, el, arrumar) {
+    if (!state.itensAgenda[idx]) return;
+    q = parseInt(q, 10);
+    if (!(q > 0)) q = 1;
+    if (q > 99) q = 99;
+    state.itensAgenda[idx].qtd = q;
+    if (el && arrumar) el.value = q;
+    refrescarSubtotal(el, idx);
     $('agenda-valor').value = moedaInput(somaItens());
     atualizarTaxaInfo();
   }
@@ -564,9 +603,19 @@
       if (!t || !t.classList) return;
       if (t.classList.contains('ip-valor')) {
         atualizarValorItem(parseInt(t.dataset.idx, 10), parseMoeda(t.value));
+        refrescarSubtotal(t, parseInt(t.dataset.idx, 10));
+      } else if (t.classList.contains('ip-qtd')) {
+        atualizarQtdItem(parseInt(t.dataset.qtd, 10), String(t.value).replace(/\D+/g, ''), t, false);
       } else if (t.classList.contains('ip-pessoa')) {
         var i = parseInt(t.dataset.pessoa, 10);
         if (state.itensAgenda[i]) state.itensAgenda[i].pessoa = t.value;
+      }
+    };
+    // Ao sair do campo de quantidade, "arruma" o número (ex.: vazio volta a 1).
+    itensBox.onchange = function (e) {
+      var t = e.target;
+      if (t && t.classList && t.classList.contains('ip-qtd')) {
+        atualizarQtdItem(parseInt(t.dataset.qtd, 10), t.value, t, true);
       }
     };
     itensBox.onclick = function (e) {
@@ -760,11 +809,11 @@
         out.qtdAtend++;
         soma(out.porForma, a.forma_pagamento || 'Não informado', val);
         var its = itensDe(a);
-        var totIt = its.reduce(function (s, i) { return s + (i.valor_centavos || 0); }, 0);
+        var totIt = its.reduce(function (s, i) { return s + valorLinha(i); }, 0);
         // Por pessoa (comanda) quando houver; o resto vai para o nome principal.
         var porP = {}, restante = 0;
         its.forEach(function (i) {
-          var vi = totIt > 0 ? Math.round((i.valor_centavos || 0) * val / totIt) : 0;
+          var vi = totIt > 0 ? Math.round(valorLinha(i) * val / totIt) : 0;
           var k = (i.pessoa || '').trim();
           if (k) porP[k] = (porP[k] || 0) + vi; else restante += vi;
         });
@@ -776,8 +825,8 @@
         }
         if (!its.length) soma(out.porProc, '(sem procedimento)', val);
         else its.forEach(function (i) {
-          var vi2 = totIt > 0 ? Math.round((i.valor_centavos || 0) * val / totIt) : 0;
-          soma(out.porProc, i.nome || '(sem procedimento)', vi2);
+          var vi2 = totIt > 0 ? Math.round(valorLinha(i) * val / totIt) : 0;
+          soma(out.porProc, nomeItemTxt(i), vi2);
         });
       } else {
         out.aReceber += (a.valor_liquido != null && a.valor_liquido > 0) ? a.valor_liquido : val;
@@ -1195,11 +1244,10 @@
   function atualizarTaxaInfo() {
     var partes = [];
     if (state.itensAgenda.length) {
-      var nomes = state.itensAgenda.map(function (i) { return esc(i.nome); }).join(' + ');
+      var nomes = state.itensAgenda.map(function (i) { return esc(nomeItemTxt(i)); }).join(' + ');
       var dur = 0;
-      state.itensAgenda.forEach(function (i) { var p = procedimentoPor(i.nome); if (p && p.duracao_min) dur += p.duracao_min; });
-      partes.push('<b>' + nomes + '</b>' + (dur ? ' &bull; ' + durFmt(dur) : '') +
-        ' &bull; ' + state.itensAgenda.length + ' procedimento' + (state.itensAgenda.length > 1 ? 's' : ''));
+      state.itensAgenda.forEach(function (i) { var p = procedimentoPor(i.nome); if (p && p.duracao_min) dur += p.duracao_min * (i.qtd || 1); });
+      partes.push('<b>' + nomes + '</b>' + (dur ? ' &bull; ' + durFmt(dur) : ''));
     }
     var v = valorComDesconto();
     if (v.pct > 0) partes.push('Desconto ' + numFmt(v.pct) + '% = ' + brl(v.desconto) + ' &bull; total <b>' + brl(v.final) + '</b>');
@@ -1250,9 +1298,9 @@
     if (!itens.length) {
       var texto = $('agenda-procedimento-busca').value.trim();
       if (!texto) return toast('Adicione pelo menos um procedimento.');
-      itens = [{ nome: texto, valor_centavos: parseMoeda($('agenda-valor').value) }];
+      itens = [{ nome: texto, valor_centavos: parseMoeda($('agenda-valor').value), qtd: 1 }];
     }
-    var proc = itens.map(function (i) { return i.nome; }).join(' + ');
+    var proc = itens.map(nomeItemTxt).join(' + ');
     var rep = calcularRepasse();
     var v = rep.v;
     var forma = $('agenda-forma').value;
@@ -1622,7 +1670,7 @@
     var cli = a.cliente_id ? clientePorId(a.cliente_id) : null;
     $('agenda-cliente').value = cli ? cli.id : '';
     $('agenda-cliente-busca').value = cli ? (cli.nome || '') : (a.cliente_nome || '');
-    state.itensAgenda = itensDe(a).map(function (i) { return { nome: i.nome || '', valor_centavos: i.valor_centavos || 0, pessoa: i.pessoa || '' }; });
+    state.itensAgenda = itensDe(a).map(function (i) { return { nome: i.nome || '', valor_centavos: i.valor_centavos || 0, pessoa: i.pessoa || '', qtd: i.qtd || 1 }; });
     $('agenda-procedimento').value = '';
     $('agenda-procedimento-busca').value = '';
     renderItensAgenda();
@@ -1777,7 +1825,8 @@
         { id: 'p9', nome: 'Manicure simples', valor_centavos: 4000, duracao_min: 40 },
         { id: 'p10', nome: 'Pedicure', valor_centavos: 5000, duracao_min: 50 },
         { id: 'p11', nome: 'Pé e mão (combo)', valor_centavos: 8000, duracao_min: 80 },
-        { id: 'p12', nome: 'Spa dos pés', valor_centavos: 9000, duracao_min: 60 }
+        { id: 'p12', nome: 'Spa dos pés', valor_centavos: 9000, duracao_min: 60 },
+        { id: 'p13', nome: 'Reposição de unha', valor_centavos: 2500, duracao_min: 15 }
       ],
       clientes: [
         { id: 'c1', nome: 'Maria Souza', telefone: '(85) 99911-2233', instagram: '@maria.souza', obs: '' },
@@ -1796,7 +1845,8 @@
         { id: 'a3', cliente_id: 'c3', cliente_nome: 'Carla Nunes', procedimento: 'Pé e mão (combo)', data: '2026-11-14', horario: '16:30', valor_centavos: 12000, forma_pagamento: 'Cartão de débito', parcelas: 1, recebimento: 'Direto', taxa_pct: 1.99, taxa_centavos: 239, comissao_pct: 0, comissao_centavos: 0, valor_liquido: 11761, pago: false, status: 'Agendado', obs: '' },
         { id: 'a4', cliente_id: 'c1', cliente_nome: 'Maria Souza', procedimento: 'Banho de gel', data: '2026-11-10', horario: '11:00', valor_centavos: 10000, forma_pagamento: 'Dinheiro', parcelas: 1, recebimento: 'Salão', taxa_pct: 0, taxa_centavos: 0, comissao_pct: 30, comissao_centavos: 3000, valor_liquido: 7000, pago: false, status: 'Agendado', obs: '' },
         { id: 'a5', cliente_id: 'c2', cliente_nome: 'Juliana Prado', procedimento: 'Esmaltação em gel', data: '2026-11-05', horario: '09:30', valor_centavos: 6000, forma_pagamento: 'Pix', parcelas: 1, recebimento: 'Salão', taxa_pct: 0, taxa_centavos: 0, comissao_pct: 30, comissao_centavos: 1800, valor_liquido: 4200, pago: true, status: 'Atendido', obs: '' },
-        { id: 'a6', cliente_id: 'c3', cliente_nome: 'Carla Nunes', procedimento: 'Pedicure', data: '2026-11-18', horario: '15:00', valor_centavos: 5000, forma_pagamento: 'Pix', parcelas: 1, recebimento: 'Salão', taxa_pct: 0, taxa_centavos: 0, comissao_pct: 30, comissao_centavos: 1500, valor_liquido: 3500, pago: false, status: 'Agendado', obs: '' }
+        { id: 'a6', cliente_id: 'c3', cliente_nome: 'Carla Nunes', procedimento: 'Pedicure', data: '2026-11-18', horario: '15:00', valor_centavos: 5000, forma_pagamento: 'Pix', parcelas: 1, recebimento: 'Salão', taxa_pct: 0, taxa_centavos: 0, comissao_pct: 30, comissao_centavos: 1500, valor_liquido: 3500, pago: false, status: 'Agendado', obs: '' },
+        { id: 'a7', cliente_id: 'c4', cliente_nome: 'Ana Beatriz', procedimento: 'Reposição de unha (2x)', itens: [{ nome: 'Reposição de unha', valor_centavos: 2500, qtd: 2 }], data: '2026-11-19', horario: '10:00', valor_centavos: 5000, valor_bruto_centavos: 5000, forma_pagamento: 'Pix', parcelas: 1, recebimento: 'Direto', taxa_pct: 0, taxa_centavos: 0, comissao_pct: 0, comissao_centavos: 0, valor_liquido: 5000, pago: false, status: 'Agendado', obs: '' }
       ],
       lancamentos: [
         { id: 'l1', data: '2026-11-05', tipo: 'Despesa', categoria: 'Produtos e materiais', descricao: 'Compra de géis e tips', profissional: '', forma_pagamento: 'Pix', valor_previsto: 11500, valor_realizado: 11500, status: 'Pago', obs: '' },

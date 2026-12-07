@@ -245,6 +245,12 @@ h2 { font-size: 18px; margin-bottom: 12px; padding-left: 10px; border-left: 4px 
   width: 150px; flex: 0 0 auto; padding: 8px 10px; font-size: 14px;
   background: #FFFDF7; border-style: dashed;
 }
+/* Quantidade (ex.: 2 unhas) — o valor soma sozinho. */
+.itens-proc .ip-qtd {
+  width: 54px; flex: 0 0 auto; text-align: center; padding: 8px 6px;
+  font-weight: 700; background: #FBF4F4; border-color: var(--cor);
+}
+.itens-proc .ip-sub { white-space: nowrap; font-size: 13px; font-weight: 700; color: var(--cor-texto); }
 .itens-proc .ip-nome { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .comanda-badge {
   display: inline-block; margin-left: 6px; padding: 1px 8px; border-radius: 999px;
@@ -266,6 +272,7 @@ h2 { font-size: 18px; margin-bottom: 12px; padding-left: 10px; border-left: 4px 
   .itens-proc .item-proc { flex-wrap: wrap; }
   .itens-proc .ip-pessoa { width: 100%; }
   .itens-proc .ip-valor { flex: 1 1 auto; width: auto; }
+  .itens-proc .ip-qtd { width: 58px; }
 }
 
 @media (min-width: 720px) {
