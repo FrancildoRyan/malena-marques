@@ -210,6 +210,64 @@ h2 { font-size: 18px; margin-bottom: 12px; padding-left: 10px; border-left: 4px 
   font-size: 14px; font-weight: 600; z-index: 200; max-width: 90vw; text-align: center;
 }
 
+/* ------------------- agenda por dia / navegação de dia ------------------ */
+.dia-nav {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  padding: 10px; margin-bottom: 6px;
+  background: linear-gradient(180deg, #fff, #FBF6F3);
+  border: 1px solid var(--borda); border-radius: 12px;
+}
+.dia-nav input[type="date"] {
+  width: auto; flex: 1 1 150px; min-width: 140px; padding: 9px 12px; font-size: 15px; font-weight: 700;
+}
+.dia-seta {
+  background: var(--cor); color: var(--cor-texto); font-weight: 900; padding: 10px 13px; border-radius: 10px;
+}
+.dia-seta:active { background: var(--cor-escura); }
+.dia-chips { display: flex; gap: 6px; flex-wrap: wrap; }
+.chip {
+  background: #fff; border: 1px solid var(--borda); color: var(--suave);
+  border-radius: 999px; padding: 8px 13px; font-size: 13px; font-weight: 700;
+}
+.chip.ativa { background: var(--cor); border-color: var(--cor); color: var(--cor-texto); }
+.dia-cabecalho {
+  display: flex; align-items: center; gap: 8px;
+  margin: 18px 0 4px; padding: 8px 12px;
+  background: var(--fundo); border-left: 4px solid var(--dourado); border-radius: 8px;
+  font-weight: 800; font-size: 14px; color: var(--cor-texto); text-transform: capitalize;
+}
+.dia-cabecalho.hoje { background: #FBEFF0; border-left-color: var(--cor-escura); }
+.dia-cabecalho:first-child { margin-top: 4px; }
+.dia-cont { margin-left: auto; font-size: 12px; font-weight: 700; color: var(--suave); }
+
+/* --------------------------- comanda (pessoas) -------------------------- */
+.itens-proc .ip-pessoa {
+  width: 150px; flex: 0 0 auto; padding: 8px 10px; font-size: 14px;
+  background: #FFFDF7; border-style: dashed;
+}
+.itens-proc .ip-nome { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.comanda-badge {
+  display: inline-block; margin-left: 6px; padding: 1px 8px; border-radius: 999px;
+  background: #FBF0D8; color: #7A5A17; font-size: 11px; font-weight: 800; vertical-align: middle;
+}
+
+/* ------------------------- financeiro: fechamento ----------------------- */
+.fech-topo { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.fech-linhas { margin-top: 10px; }
+.fech-linha {
+  display: flex; justify-content: space-between; gap: 12px; padding: 9px 0;
+  border-bottom: 1px dashed var(--borda); font-size: 14px;
+}
+.fech-linha:last-child { border-bottom: none; }
+.fech-linha b { white-space: nowrap; }
+.fin-rotulo-mes { font-weight: 800; color: var(--cor-texto); }
+
+@media (max-width: 520px) {
+  .itens-proc .item-proc { flex-wrap: wrap; }
+  .itens-proc .ip-pessoa { width: 100%; }
+  .itens-proc .ip-valor { flex: 1 1 auto; width: auto; }
+}
+
 @media (min-width: 720px) {
   main { padding: 24px; }
   .tela-central { padding: 40px; }

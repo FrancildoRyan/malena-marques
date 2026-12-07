@@ -21,6 +21,7 @@
     procedimentos: [],
     itensAgenda: [],
     filtroAgenda: 'agendados',
+    diaAgenda: null,
     ajustes: null,
     filtroMes: '',
     online: navigator.onLine,
@@ -95,11 +96,44 @@
     return h + 'h' + (r ? String(r).padStart(2, '0') : '');
   }
   function mesDe(d) { return String(d || '').substring(0, 7); }
+  var DIAS_SEMANA = ['domingo', 'segunda', 'terça', 'quarta', 'quinta', 'sexta', 'sábado'];
+  var MESES_LONGO = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
   function rotulo(ym) {
-    var nomes = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
     var p = String(ym).split('-');
     var m = parseInt(p[1], 10) - 1;
-    return (nomes[m] || p[1]) + '/' + p[0];
+    return (MESES_LONGO[m] || p[1]) + '/' + p[0];
+  }
+  function rotuloMesLongo(ym) {
+    var p = String(ym).split('-');
+    var m = parseInt(p[1], 10) - 1;
+    return (MESES_LONGO[m] || p[1]) + ' de ' + p[0];
+  }
+  function isoDe(d) {
+    return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+  }
+  function maisDias(iso, n) {
+    var d = new Date((iso || hojeISO()) + 'T12:00:00');
+    d.setDate(d.getDate() + n);
+    return isoDe(d);
+  }
+  function deslocarMes(ym, n) {
+    var p = String(ym || mesDe(hojeISO())).split('-');
+    var d = new Date(parseInt(p[0], 10), parseInt(p[1], 10) - 1 + n, 1);
+    return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0');
+  }
+  function rotuloDia(iso) {
+    if (!iso) return '(sem data)';
+    var h = hojeISO();
+    if (iso === h) return 'Hoje';
+    if (iso === maisDias(h, 1)) return 'Amanhã';
+    if (iso === maisDias(h, -1)) return 'Ontem';
+    var d = new Date(iso + 'T12:00:00');
+    return DIAS_SEMANA[d.getDay()] + ', ' + d.getDate() + ' de ' + MESES_LONGO[d.getMonth()];
+  }
+  // Dia escolhido na agenda. null = ainda não escolheu (usa hoje); '' = todos.
+  function diaSelecionado() {
+    if (state.diaAgenda == null) state.diaAgenda = hojeISO();
+    return state.diaAgenda;
   }
 
   function toast(msg, ms) {
@@ -115,6 +149,41 @@
     $('modal').classList.remove('oculto');
     $('modal-ok').onclick = function () { $('modal').classList.add('oculto'); onOk(); };
     $('modal-nao').onclick = function () { $('modal').classList.add('oculto'); };
+  }
+
+  // ---------------------- gravação segura na nuvem ------------------------
+  // Problema real: logo após o login, o supabase-js pode levar um instante para
+  // propagar o token — a primeira gravação ia sem autenticação e o banco
+  // recusava ("row-level security"). Resultado: a cliente salvava e "não ficava".
+  // Aqui garantimos uma sessão válida e, se o banco recusar por autenticação,
+  // renovamos e tentamos de novo uma vez.
+  async function sessaoValida() {
+    try {
+      var s = await comTempoLimite(sb.auth.getSession(), 8000);
+      var sess = s && s.data ? s.data.session : null;
+      if (sess && sess.access_token) return sess;
+    } catch (e) { /* tenta renovar abaixo */ }
+    try {
+      var r = await comTempoLimite(sb.auth.refreshSession(), 8000);
+      var rs = r && r.data ? r.data.session : null;
+      if (rs && rs.access_token) return rs;
+    } catch (e) { /* ignora */ }
+    return null;
+  }
+  function erroDeAuth(err) {
+    if (!err) return false;
+    var s = ((err.code || '') + ' ' + (err.message || '')).toLowerCase();
+    return /42501|row-level security|jwt|401|unauthor|not authenticated|no api key/.test(s);
+  }
+  async function gravar(exec) {
+    await sessaoValida();
+    var r = await exec();
+    if (r && r.error && erroDeAuth(r.error)) {
+      await sessaoValida();
+      await new Promise(function (res) { setTimeout(res, 400); });
+      r = await exec();
+    }
+    return r;
   }
 
   function mostrarTela(id) {
@@ -342,17 +411,43 @@
   function itensDe(a) {
     if (a && Array.isArray(a.itens) && a.itens.length) {
       return a.itens.map(function (i) {
-        return { nome: (i && i.nome) || '', valor_centavos: (i && i.valor_centavos) || 0 };
+        return { nome: (i && i.nome) || '', valor_centavos: (i && i.valor_centavos) || 0, pessoa: (i && i.pessoa) || '' };
       });
     }
     if (a && (a.procedimento || a.valor_bruto_centavos || a.valor_centavos)) {
       var v = (a.valor_bruto_centavos != null) ? a.valor_bruto_centavos : (a.valor_centavos || 0);
-      return [{ nome: a.procedimento || '', valor_centavos: v }];
+      return [{ nome: a.procedimento || '', valor_centavos: v, pessoa: '' }];
     }
     return [];
   }
   function nomesItens(a) {
     return itensDe(a).map(function (i) { return i.nome; }).filter(Boolean).join(' + ');
+  }
+  // Comanda: pessoas atendidas num mesmo atendimento (ex.: mãe e filha).
+  function pessoasDe(a) {
+    var vistos = {}, out = [];
+    itensDe(a).forEach(function (i) {
+      var p = (i.pessoa || '').trim();
+      if (p && !vistos[p]) { vistos[p] = 1; out.push(p); }
+    });
+    return out;
+  }
+  function ehComanda(a) { return pessoasDe(a).length > 1; }
+  // Texto dos procedimentos. Se for comanda, agrupa por pessoa.
+  function itensTxt(a) {
+    var its = itensDe(a);
+    if (!its.length) return '';
+    var temPessoa = its.some(function (i) { return (i.pessoa || '').trim(); });
+    if (!temPessoa) return its.map(function (i) { return i.nome; }).filter(Boolean).join(' + ');
+    var principal = (a.cliente_nome || '').trim();
+    var grupos = {};
+    its.forEach(function (i) {
+      var k = (i.pessoa || '').trim() || principal || '—';
+      (grupos[k] = grupos[k] || []).push(i.nome);
+    });
+    return Object.keys(grupos).map(function (k) {
+      return k + ': ' + grupos[k].filter(Boolean).join(', ');
+    }).join('  •  ');
   }
   function duracaoItens(a) {
     var total = 0;
@@ -391,6 +486,8 @@
     box.innerHTML = state.itensAgenda.map(function (i, idx) {
       return '<div class="item-proc">' +
         '<span class="ip-nome">' + esc(i.nome) + '</span>' +
+        '<input class="ip-pessoa" data-pessoa="' + idx + '" list="lista-pessoas" value="' + esc(i.pessoa || '') +
+          '" placeholder="para quem?" autocomplete="off" title="Comanda (mais de uma pessoa): escreva de quem é cada procedimento">' +
         '<input class="ip-valor" data-idx="' + idx + '" inputmode="decimal" value="' + moedaInput(i.valor_centavos) + '">' +
         '<button type="button" class="ip-x" data-remover-proc="' + idx + '" title="Remover">&times;</button>' +
         '</div>';
@@ -407,7 +504,14 @@
     nome = (nome || '').trim();
     if (!nome) return;
     var p = procedimentoPor(nome);
-    state.itensAgenda.push({ nome: p ? p.nome : nome, valor_centavos: p ? (p.valor_centavos || 0) : 0 });
+    // Comanda: se já há uma pessoa em andamento, o próximo procedimento herda
+    // essa pessoa (ela só troca quando for de outra pessoa).
+    var ultimaPessoa = '';
+    for (var i = state.itensAgenda.length - 1; i >= 0; i--) {
+      var pz = (state.itensAgenda[i].pessoa || '').trim();
+      if (pz) { ultimaPessoa = pz; break; }
+    }
+    state.itensAgenda.push({ nome: p ? p.nome : nome, valor_centavos: p ? (p.valor_centavos || 0) : 0, pessoa: ultimaPessoa });
     $('agenda-procedimento').value = '';
     $('agenda-procedimento-busca').value = '';
     $('agenda-procedimento-lista').classList.add('oculto');
@@ -457,8 +561,12 @@
     var itensBox = $('agenda-itens');
     itensBox.oninput = function (e) {
       var t = e.target;
-      if (t && t.classList && t.classList.contains('ip-valor')) {
+      if (!t || !t.classList) return;
+      if (t.classList.contains('ip-valor')) {
         atualizarValorItem(parseInt(t.dataset.idx, 10), parseMoeda(t.value));
+      } else if (t.classList.contains('ip-pessoa')) {
+        var i = parseInt(t.dataset.pessoa, 10);
+        if (state.itensAgenda[i]) state.itensAgenda[i].pessoa = t.value;
       }
     };
     itensBox.onclick = function (e) {
@@ -533,15 +641,39 @@
     return '<div class="pagamento">' + pre + valorTxt(a) + abate + ' &bull; <span class="liquido">recebe ' + brl(liq) + '</span> <b>(a receber)</b></div>';
   }
 
+  function cabecalhoDia(iso) {
+    return '<div class="dia-cabecalho' + (iso === hojeISO() ? ' hoje' : '') + '">' + esc(rotuloDia(iso)) + '</div>';
+  }
+
+  function itemAgendaHTML(a) {
+    var cls = 'et-' + String(a.status || 'agendado').toLowerCase();
+    var dur = duracaoItens(a);
+    return '<div class="item"><div class="info">' +
+      '<div class="nome">' + esc(a.cliente_nome || '(sem cliente)') +
+        (ehComanda(a) ? ' <span class="comanda-badge">comanda</span>' : '') + '</div>' +
+      '<div class="meta">' + esc(itensTxt(a)) + (dur ? ' (' + durFmt(dur) + ')' : '') +
+        '  •  ' + brData(a.data) + ' às ' + esc((a.horario || '').substring(0, 5)) + '</div>' +
+      infoPagamento(a) +
+      (a.obs ? '<div class="obs">' + esc(a.obs) + '</div>' : '') +
+      '</div><span class="etiqueta ' + cls + '">' + esc(a.status || 'Agendado') + '</span>' +
+      '<div class="acoes">' +
+      (a.pago ? '' : '<button class="btn-mini verde" data-pagar-agenda="' + a.id + '">Receber</button>') +
+      '<button class="btn-mini verde" data-editar-agenda="' + a.id + '">Editar</button>' +
+      '<button class="btn-mini vermelho" data-excluir-agenda="' + a.id + '">Excluir</button>' +
+      '</div></div>';
+  }
+
   function renderAgenda() {
     var busca = ($('agenda-busca').value || '').toLowerCase();
     var filtro = state.filtroAgenda || 'agendados';
+    var dia = diaSelecionado();
     function ehAtendido(a) { return (a.status || '') === 'Atendido'; }
     function ehCancelado(a) { return (a.status || '') === 'Cancelado'; }
     function combina(a) {
       return (a.cliente_nome || '').toLowerCase().indexOf(busca) >= 0 ||
         (a.procedimento || '').toLowerCase().indexOf(busca) >= 0 ||
-        nomesItens(a).toLowerCase().indexOf(busca) >= 0;
+        nomesItens(a).toLowerCase().indexOf(busca) >= 0 ||
+        pessoasDe(a).join(' ').toLowerCase().indexOf(busca) >= 0;
     }
 
     // Contadores das abas (consideram tudo, ignorando a busca).
@@ -556,14 +688,22 @@
       b.classList.toggle('ativa', b.getAttribute('data-filtro-agenda') === filtro);
     });
 
+    // Navegação por dia.
+    var inpDia = $('agenda-dia');
+    if (inpDia) inpDia.value = dia || '';
+    var bHoje = $('agenda-dia-hoje'), bAmanha = $('agenda-dia-amanha'), bTodos = $('agenda-dia-todos');
+    if (bHoje) bHoje.classList.toggle('ativa', dia === hojeISO());
+    if (bAmanha) bAmanha.classList.toggle('ativa', dia === maisDias(hojeISO(), 1));
+    if (bTodos) bTodos.classList.toggle('ativa', !dia);
+
     var lista = state.agendamentos.filter(function (a) {
       if (!combina(a)) return false;
-      if (filtro === 'atendidos') return ehAtendido(a);
-      if (filtro === 'agendados') return !ehAtendido(a) && !ehCancelado(a);
+      if (filtro === 'atendidos') { if (!ehAtendido(a)) return false; }
+      else if (filtro === 'agendados') { if (ehAtendido(a) || ehCancelado(a)) return false; }
+      if (dia && (a.data || '') !== dia) return false;
       return true;
     });
     if (filtro === 'atendidos') {
-      // Mais recentes primeiro.
       lista.sort(function (a, b) { return (b.data + (b.horario || '')).localeCompare(a.data + (a.horario || '')); });
     } else {
       lista.sort(function (a, b) { return (a.data + (a.horario || '')).localeCompare(b.data + (b.horario || '')); });
@@ -571,26 +711,22 @@
 
     var el = $('lista-agenda');
     if (!lista.length) {
-      el.innerHTML = '<div class="vazio">' +
+      el.innerHTML = '<div class="vazio">' + (dia
+        ? ('Nada em ' + rotuloDia(dia) + '.') :
         (filtro === 'atendidos' ? 'Nenhum atendimento concluído.'
          : filtro === 'agendados' ? 'Nenhum atendimento por atender.'
-         : 'Nenhum agendamento.') + '</div>';
+         : 'Nenhum agendamento.')) + '</div>';
       return;
     }
-    el.innerHTML = lista.map(function (a) {
-      var cls = 'et-' + String(a.status || 'agendado').toLowerCase();
-      return '<div class="item"><div class="info">' +
-        '<div class="nome">' + esc(a.cliente_nome || '(sem cliente)') + '</div>' +
-        '<div class="meta">' + esc(nomesItens(a)) + (duracaoItens(a) ? ' (' + durFmt(duracaoItens(a)) + ')' : '') + '  •  ' + brData(a.data) + ' às ' + esc((a.horario || '').substring(0, 5)) + '</div>' +
-        infoPagamento(a) +
-        (a.obs ? '<div class="obs">' + esc(a.obs) + '</div>' : '') +
-        '</div><span class="etiqueta ' + cls + '">' + esc(a.status || 'Agendado') + '</span>' +
-        '<div class="acoes">' +
-        (a.pago ? '' : '<button class="btn-mini verde" data-pagar-agenda="' + a.id + '">Receber</button>') +
-        '<button class="btn-mini verde" data-editar-agenda="' + a.id + '">Editar</button>' +
-        '<button class="btn-mini vermelho" data-excluir-agenda="' + a.id + '">Excluir</button>' +
-        '</div></div>';
-    }).join('');
+
+    var html = dia ? cabecalhoDia(dia) : '';
+    var diaAtual = dia || null;
+    lista.forEach(function (a) {
+      var d = a.data || '';
+      if (!dia && d !== diaAtual) { diaAtual = d; html += cabecalhoDia(d); }
+      html += itemAgendaHTML(a);
+    });
+    el.innerHTML = html;
   }
 
   function linhasRanking(obj, vazio) {
@@ -602,49 +738,51 @@
     }).join('');
   }
 
-  function renderFinanceiro() {
-    var meses = {};
-    state.agendamentos.forEach(function (a) { if (a.data) meses[mesDe(a.data)] = 1; });
-    state.lancamentos.forEach(function (l) { if (l.data) meses[mesDe(l.data)] = 1; });
-    var listaMeses = Object.keys(meses).sort().reverse();
-
-    var sel = $('fin-mes');
-    sel.innerHTML = '';
-    sel.appendChild(op('', 'Todos os meses'));
-    listaMeses.forEach(function (m) { sel.appendChild(op(m, rotulo(m))); });
-    sel.value = listaMeses.indexOf(state.filtroMes) >= 0 ? state.filtroMes : (state.filtroMes = '');
-
-    var f = state.filtroMes;
+  // Calcula todos os totais de um mês (ou de todos, quando f = ''). Fonte única
+  // para os cartões, as listas e o fechamento impresso.
+  function resumoDoMes(f) {
     function noPeriodo(d) { return !f || mesDe(d) === f; }
-
-    var bruto = 0, taxas = 0, comissoes = 0, liquido = 0, aReceber = 0, despesas = 0;
-    var descTotal = 0, descQtd = 0;
-    var porForma = {}, porCliente = {}, porProc = {};
-    var receb = [], desp = [];
-
+    var out = {
+      bruto: 0, taxas: 0, comissoes: 0, liquido: 0, aReceber: 0, despesas: 0,
+      qtdAtend: 0, descTotal: 0, descQtd: 0, ticket: 0,
+      porForma: {}, porCliente: {}, porProc: {}, receb: [], desp: []
+    };
     function soma(dest, chave, v) { dest[chave] = (dest[chave] || 0) + v; }
 
     state.agendamentos.forEach(function (a) {
       if (a.status === 'Cancelado' || !noPeriodo(a.data)) return;
       var val = a.valor_centavos || 0;
       var com = a.comissao_centavos || 0, tax = a.taxa_centavos || 0;
-      if (a.desconto_centavos > 0) { descTotal += a.desconto_centavos; descQtd++; }
+      if (a.desconto_centavos > 0) { out.descTotal += a.desconto_centavos; out.descQtd++; }
       if (a.pago) {
         var liq = (a.valor_liquido != null ? a.valor_liquido : val - tax - com);
-        bruto += val; taxas += tax; comissoes += com; liquido += liq;
-        soma(porForma, a.forma_pagamento || 'Não informado', val);
-        soma(porCliente, a.cliente_nome || '(sem cliente)', val);
+        out.bruto += val; out.taxas += tax; out.comissoes += com; out.liquido += liq;
+        out.qtdAtend++;
+        soma(out.porForma, a.forma_pagamento || 'Não informado', val);
         var its = itensDe(a);
         var totIt = its.reduce(function (s, i) { return s + (i.valor_centavos || 0); }, 0);
-        if (!its.length) soma(porProc, '(sem procedimento)', val);
-        else its.forEach(function (i) {
+        // Por pessoa (comanda) quando houver; o resto vai para o nome principal.
+        var porP = {}, restante = 0;
+        its.forEach(function (i) {
           var vi = totIt > 0 ? Math.round((i.valor_centavos || 0) * val / totIt) : 0;
-          soma(porProc, i.nome || '(sem procedimento)', vi);
+          var k = (i.pessoa || '').trim();
+          if (k) porP[k] = (porP[k] || 0) + vi; else restante += vi;
+        });
+        if (Object.keys(porP).length) {
+          Object.keys(porP).forEach(function (k) { soma(out.porCliente, k, porP[k]); });
+          if (restante > 0) soma(out.porCliente, a.cliente_nome || '(sem cliente)', restante);
+        } else {
+          soma(out.porCliente, a.cliente_nome || '(sem cliente)', val);
+        }
+        if (!its.length) soma(out.porProc, '(sem procedimento)', val);
+        else its.forEach(function (i) {
+          var vi2 = totIt > 0 ? Math.round((i.valor_centavos || 0) * val / totIt) : 0;
+          soma(out.porProc, i.nome || '(sem procedimento)', vi2);
         });
       } else {
-        aReceber += (a.valor_liquido != null && a.valor_liquido > 0) ? a.valor_liquido : val;
+        out.aReceber += (a.valor_liquido != null && a.valor_liquido > 0) ? a.valor_liquido : val;
       }
-      receb.push({ tipo: 'atendimento', obj: a });
+      out.receb.push({ tipo: 'atendimento', obj: a });
     });
 
     state.lancamentos.forEach(function (l) {
@@ -652,48 +790,85 @@
       if (l.tipo === 'Receita') {
         if (l.status === 'Pago') {
           var v = l.valor_realizado || l.valor_previsto || 0;
-          bruto += v; liquido += v;
-          soma(porForma, l.forma_pagamento || 'Não informado', v);
-          soma(porCliente, 'Avulsa — ' + (l.descricao || ''), v);
-        } else { aReceber += (l.valor_previsto || 0); }
-        receb.push({ tipo: 'receita', obj: l });
+          out.bruto += v; out.liquido += v;
+          soma(out.porForma, l.forma_pagamento || 'Não informado', v);
+          soma(out.porCliente, 'Avulsa — ' + (l.descricao || ''), v);
+        } else { out.aReceber += (l.valor_previsto || 0); }
+        out.receb.push({ tipo: 'receita', obj: l });
       } else {
-        desp.push(l);
-        if (l.status === 'Pago') despesas += (l.valor_realizado || l.valor_previsto || 0);
+        out.desp.push(l);
+        if (l.status === 'Pago') out.despesas += (l.valor_realizado || l.valor_previsto || 0);
       }
     });
 
-    var lucro = liquido - despesas;
-    $('fin-bruto').textContent = brl(bruto);
-    $('fin-taxas').textContent = brl(taxas);
-    $('fin-comissao').textContent = brl(comissoes);
-    $('fin-liquido').textContent = brl(liquido);
-    $('fin-areceber').textContent = brl(aReceber);
-    $('fin-despesas').textContent = brl(despesas);
-    $('fin-lucro').textContent = brl(lucro);
-    $('fin-lucro').style.color = lucro < 0 ? 'var(--vermelho)' : 'var(--verde)';
+    out.lucro = out.liquido - out.despesas;
+    out.ticket = out.qtdAtend ? Math.round(out.liquido / out.qtdAtend) : 0;
+    return out;
+  }
 
-    $('fin-por-forma').innerHTML = linhasRanking(porForma, 'Nada recebido no período.');
-    $('fin-por-cliente').innerHTML = linhasRanking(porCliente, 'Nada recebido no período.');
-    $('fin-por-procedimento').innerHTML = linhasRanking(porProc, 'Nada recebido no período.');
-    $('fin-descontos').innerHTML = descQtd
-      ? '<div class="linha-detalhe"><span>' + descQtd + ' atendimento' + (descQtd > 1 ? 's' : '') + '</span><b>' + brl(descTotal) + '</b></div>'
+  function linhasFechamento(r) {
+    return [
+      ['Atendimentos pagos', r.qtdAtend + (r.qtdAtend === 1 ? ' atendimento' : ' atendimentos')],
+      ['Faturado (bruto)', brl(r.bruto)],
+      ['(–) Taxas do cartão', brl(r.taxas)],
+      ['(–) Comissão do salão', brl(r.comissoes)],
+      ['(=) Recebido (líquido)', brl(r.liquido)],
+      ['A receber', brl(r.aReceber)],
+      ['(–) Despesas pagas', brl(r.despesas)],
+      ['(=) Lucro do mês', brl(r.lucro)],
+      ['Ticket médio (líquido)', brl(r.ticket)],
+      ['Descontos concedidos', brl(r.descTotal) + (r.descQtd ? ' (' + r.descQtd + 'x)' : '')]
+    ];
+  }
+
+  function renderFinanceiro() {
+    var meses = {};
+    state.agendamentos.forEach(function (a) { if (a.data) meses[mesDe(a.data)] = 1; });
+    state.lancamentos.forEach(function (l) { if (l.data) meses[mesDe(l.data)] = 1; });
+    meses[mesDe(hojeISO())] = 1;              // o mês atual sempre aparece, mesmo vazio
+    if (state.filtroMes) meses[state.filtroMes] = 1;
+    var listaMeses = Object.keys(meses).sort().reverse();
+
+    var sel = $('fin-mes');
+    sel.innerHTML = '';
+    sel.appendChild(op('', 'Todos os meses'));
+    listaMeses.forEach(function (m) { sel.appendChild(op(m, rotulo(m))); });
+    sel.value = listaMeses.indexOf(state.filtroMes) >= 0 ? state.filtroMes : '';
+
+    var f = state.filtroMes;
+    var r = resumoDoMes(f);
+
+    $('fin-bruto').textContent = brl(r.bruto);
+    $('fin-taxas').textContent = brl(r.taxas);
+    $('fin-comissao').textContent = brl(r.comissoes);
+    $('fin-liquido').textContent = brl(r.liquido);
+    $('fin-areceber').textContent = brl(r.aReceber);
+    $('fin-despesas').textContent = brl(r.despesas);
+    $('fin-lucro').textContent = brl(r.lucro);
+    $('fin-lucro').style.color = r.lucro < 0 ? 'var(--vermelho)' : 'var(--verde)';
+
+    $('fin-por-forma').innerHTML = linhasRanking(r.porForma, 'Nada recebido no período.');
+    $('fin-por-cliente').innerHTML = linhasRanking(r.porCliente, 'Nada recebido no período.');
+    $('fin-por-procedimento').innerHTML = linhasRanking(r.porProc, 'Nada recebido no período.');
+    $('fin-descontos').innerHTML = r.descQtd
+      ? '<div class="linha-detalhe"><span>' + r.descQtd + ' atendimento' + (r.descQtd > 1 ? 's' : '') + '</span><b>' + brl(r.descTotal) + '</b></div>'
       : '<div class="vazio">Nenhum desconto no período.</div>';
 
     renderQuinzenas();
+    renderFechamento(f, r);
 
     // recebimentos (atendimentos + receitas avulsas)
-    receb.sort(function (a, b) { return String(b.obj.data).localeCompare(String(a.obj.data)); });
+    var receb = r.receb.slice().sort(function (a, b) { return String(b.obj.data).localeCompare(String(a.obj.data)); });
     var elR = $('lista-recebimentos');
     if (!receb.length) { elR.innerHTML = '<div class="vazio">Nada no período.</div>'; }
     else {
-      elR.innerHTML = receb.map(function (r) {
-        var o = r.obj;
-        if (r.tipo === 'atendimento') {
+      elR.innerHTML = receb.map(function (rr) {
+        var o = rr.obj;
+        if (rr.tipo === 'atendimento') {
           var cls = 'et-' + String(o.status || 'agendado').toLowerCase();
           return '<div class="item"><div class="info">' +
-            '<div class="nome">' + esc(o.cliente_nome || '(sem cliente)') + '</div>' +
-            '<div class="meta">' + brData(o.data) + '  •  ' + esc(nomesItens(o)) + '</div>' +
+            '<div class="nome">' + esc(o.cliente_nome || '(sem cliente)') + (ehComanda(o) ? ' <span class="comanda-badge">comanda</span>' : '') + '</div>' +
+            '<div class="meta">' + brData(o.data) + '  •  ' + esc(itensTxt(o)) + '</div>' +
             infoPagamento(o) +
             '</div><span class="etiqueta ' + cls + '">' + esc(o.status || 'Agendado') + '</span>' +
             '<div class="acoes">' + (o.pago ? '' : '<button class="btn-mini verde" data-pagar-agenda="' + o.id + '">Receber</button>') + '</div></div>';
@@ -710,7 +885,7 @@
     }
 
     // despesas
-    desp.sort(function (a, b) { return String(b.data).localeCompare(String(a.data)); });
+    var desp = r.desp.slice().sort(function (a, b) { return String(b.data).localeCompare(String(a.data)); });
     var elD = $('lista-fin');
     if (!desp.length) { elD.innerHTML = '<div class="vazio">Nenhuma despesa no período.</div>'; }
     else {
@@ -729,6 +904,60 @@
           '</div></div>';
       }).join('');
     }
+  }
+
+  function renderFechamento(f, r) {
+    var card = $('fin-fechamento');
+    if (!card) return;
+    if (!f) { card.classList.add('oculto'); state._resumoMes = null; return; }
+    card.classList.remove('oculto');
+    var encerrado = (f < mesDe(hojeISO()));
+    $('fin-fech-titulo').textContent = 'Fechamento — ' + rotuloMesLongo(f);
+    var tag = $('fin-fech-tag');
+    if (tag) { tag.textContent = encerrado ? 'Mês encerrado' : 'Mês em andamento'; tag.className = 'etiqueta ' + (encerrado ? 'et-pago' : 'et-agendado'); }
+    $('fin-fech-corpo').innerHTML = '<div class="fech-linhas">' + linhasFechamento(r).map(function (l) {
+      return '<div class="fech-linha"><span>' + esc(l[0]) + '</span><b>' + esc(l[1]) + '</b></div>';
+    }).join('') + '</div>';
+    state._resumoMes = r;
+    state._resumoMesRotulo = rotuloMesLongo(f);
+  }
+
+  function imprimirResumoMes() {
+    var r = state._resumoMes, f = state.filtroMes;
+    if (!f || !r) return toast('Escolha um mês para gerar o resumo.');
+    function bloco(titulo, html) { return html ? '<h2>' + esc(titulo) + '</h2>' + html : ''; }
+    function lista(obj) {
+      var ks = Object.keys(obj);
+      if (!ks.length) return '';
+      ks.sort(function (a, b) { return obj[b] - obj[a]; });
+      return ks.map(function (k) { return '<div class="l"><span>' + esc(k) + '</span><b>' + brl(obj[k]) + '</b></div>'; }).join('');
+    }
+    var corpo = linhasFechamento(r).map(function (l) {
+      return '<div class="l"><span>' + esc(l[0]) + '</span><b>' + esc(l[1]) + '</b></div>';
+    }).join('');
+    var html = '<!DOCTYPE html><html lang="pt-BR"><head><meta charset="utf-8">' +
+      '<title>Fechamento ' + esc(state._resumoMesRotulo) + '</title>' +
+      '<style>body{font-family:-apple-system,"Segoe UI",Roboto,Arial,sans-serif;color:#3A2C2E;padding:28px;max-width:720px;margin:0 auto}' +
+      'h1{font-size:21px;margin-bottom:2px}h2{font-size:14px;margin:20px 0 6px;border-bottom:1px solid #eee;padding-bottom:4px}' +
+      '.t{color:#8C7A7A;font-size:12px;margin-bottom:16px}.l{display:flex;justify-content:space-between;gap:12px;padding:6px 0;border-bottom:1px dashed #eee}' +
+      '</style></head><body>' +
+      '<h1>Malena Marques — Fechamento</h1>' +
+      '<div class="t">' + esc(state._resumoMesRotulo) + ' • emitido em ' + brData(hojeISO()) + '</div>' +
+      bloco('Resumo', corpo) +
+      bloco('Por cliente', lista(r.porCliente)) +
+      bloco('Por procedimento', lista(r.porProc)) +
+      bloco('Por forma de pagamento', lista(r.porForma)) +
+      '<div class="t" style="margin-top:20px">Documento gerado pelo aplicativo.</div>' +
+      '<script>window.onload=function(){setTimeout(function(){window.print()},350)}<\/script>' +
+      '</body></html>';
+    var w = window.open('', '_blank');
+    if (!w) return toast('Não foi possível abrir a janela do resumo. Verifique se o navegador está bloqueando pop-ups.');
+    w.document.open(); w.document.write(html); w.document.close();
+  }
+
+  function finIrMes(delta) {
+    state.filtroMes = deslocarMes(state.filtroMes || mesDe(hojeISO()), delta);
+    renderFinanceiro();
   }
 
   function renderQuinzenas() {
@@ -785,10 +1014,19 @@
     });
   }
 
+  function renderDatalistPessoas() {
+    var dl = $('lista-pessoas');
+    if (!dl) return;
+    var nomes = state.clientes.map(function (c) { return c.nome || ''; }).filter(Boolean)
+      .sort(function (a, b) { return a.localeCompare(b); });
+    dl.innerHTML = nomes.map(function (n) { return '<option value="' + esc(n) + '"></option>'; }).join('');
+  }
+
   function renderTudo() {
     sincronizarClienteCombo();
     renderListaProcedimentos();
     renderClientes();
+    renderDatalistPessoas();
     renderAgenda();
     renderFinanceiro();
     $('backup-resumo').innerHTML =
@@ -893,8 +1131,10 @@
       instagram: $('cliente-instagram').value.trim(),
       obs: $('cliente-obs').value.trim()
     };
-    var r = id ? await sb.from('clientes').update(dados).eq('id', id)
-               : await sb.from('clientes').insert(dados);
+    var r = await gravar(function () {
+      return id ? sb.from('clientes').update(dados).eq('id', id)
+                : sb.from('clientes').insert(dados);
+    });
     if (r.error) return toast('Erro ao salvar: ' + r.error.message);
     limparFormCliente();
     await carregarTudo();
@@ -919,8 +1159,10 @@
       valor_centavos: parseMoeda($('proc-valor').value),
       duracao_min: parseInt($('proc-duracao').value || '0', 10) || 0
     };
-    var r = id ? await sb.from('procedimentos').update(dados).eq('id', id)
-               : await sb.from('procedimentos').insert(dados);
+    var r = await gravar(function () {
+      return id ? sb.from('procedimentos').update(dados).eq('id', id)
+                : sb.from('procedimentos').insert(dados);
+    });
     if (r.error) return toast('Erro ao salvar: ' + r.error.message);
     limparFormProcedimento();
     await carregarTudo();
@@ -988,6 +1230,8 @@
     $('agenda-forma').value = 'Pix';
     $('agenda-recebimento').value = 'Direto';
     $('agenda-parcelas').value = '1';
+    // Já deixa a data no dia que ela está vendo (facilita agendar para o dia 24).
+    $('agenda-data').value = diaSelecionado() || hojeISO();
     $('agenda-form-titulo').textContent = 'Novo atendimento';
     $('agenda-salvar').textContent = 'Adicionar à agenda';
     $('agenda-cancelar').classList.add('oculto');
@@ -1036,23 +1280,28 @@
       status: $('agenda-situacao').value,
       obs: $('agenda-obs').value.trim()
     };
-    var r = id ? await sb.from('agendamentos').update(dados).eq('id', id)
-               : await sb.from('agendamentos').insert(dados);
+    var r = await gravar(function () {
+      return id ? sb.from('agendamentos').update(dados).eq('id', id)
+                : sb.from('agendamentos').insert(dados);
+    });
     if (r.error && (r.error.code === '42703' || /itens/i.test(r.error.message || ''))) {
       // Banco ainda sem a coluna "itens" (rode o SQL para ativar os vários
       // procedimentos). Para não travar o salvamento, grava sem essa coluna —
       // os nomes continuam guardados juntos no campo "procedimento".
       var alt = {};
       for (var k in dados) { if (k !== 'itens') alt[k] = dados[k]; }
-      r = id ? await sb.from('agendamentos').update(alt).eq('id', id)
-             : await sb.from('agendamentos').insert(alt);
+      r = await gravar(function () {
+        return id ? sb.from('agendamentos').update(alt).eq('id', id)
+                  : sb.from('agendamentos').insert(alt);
+      });
       if (!r.error) toast('Salvo. Rode o SQL no Supabase para guardar os vários procedimentos.');
     }
     if (r.error) return toast('Erro ao salvar: ' + r.error.message);
     limparFormAgenda();
     await carregarTudo();
-    // Mostra o atendimento salvo logo na aba certa (Agendados/Atendidos/Todos).
+    // Mostra o atendimento salvo logo na aba e no dia certos.
     if (state.filtroAgenda !== 'todos') state.filtroAgenda = (dados.status === 'Atendido') ? 'atendidos' : 'agendados';
+    state.diaAgenda = dados.data || hojeISO();
     renderTudo();
     toast(id ? 'Atendimento atualizado!' : 'Atendimento salvo!');
   }
@@ -1072,7 +1321,7 @@
       dados.taxa_pct = tx.pct; dados.taxa_centavos = tx.taxa; dados.valor_liquido = tx.liquido;
       dados.comissao_pct = 0; dados.comissao_centavos = 0;
     }
-    sb.from('agendamentos').update(dados).eq('id', id).then(async function (r) {
+    gravar(function () { return sb.from('agendamentos').update(dados).eq('id', id); }).then(async function (r) {
       if (r.error) return toast('Erro: ' + r.error.message);
       await carregarTudo(); renderTudo();
       toast('Recebido! ' + brl(dados.valor_liquido) + (dados.taxa_centavos > 0 ? ' (taxa ' + brl(dados.taxa_centavos) + ')' : ''));
@@ -1086,7 +1335,7 @@
     if (!ids.length) return;
     confirmar('Confirmar que o salão já pagou a ' + rotuloQuinzena(q) + '?', async function () {
       for (var i = 0; i < ids.length; i++) {
-        var r = await sb.from('agendamentos').update({ pago: true, status: 'Atendido', recebido_em: hojeISO() }).eq('id', ids[i]);
+        var r = await gravar(function () { return sb.from('agendamentos').update({ pago: true, status: 'Atendido', recebido_em: hojeISO() }).eq('id', ids[i]); });
         if (r.error) return toast('Erro: ' + r.error.message);
       }
       await carregarTudo(); renderTudo();
@@ -1121,8 +1370,10 @@
       status: $('fin-status').value,
       obs: $('fin-obs').value.trim()
     };
-    var r = id ? await sb.from('lancamentos').update(dados).eq('id', id)
-               : await sb.from('lancamentos').insert(dados);
+    var r = await gravar(function () {
+      return id ? sb.from('lancamentos').update(dados).eq('id', id)
+                : sb.from('lancamentos').insert(dados);
+    });
     if (r.error) return toast('Erro ao salvar: ' + r.error.message);
     limparFormFin();
     await carregarTudo();
@@ -1133,7 +1384,7 @@
     if (!state.online) return toast('Sem internet.');
     var l = state.lancamentos.find(function (x) { return x.id === id; }); if (!l) return;
     var dados = { status: 'Pago', valor_realizado: l.valor_realizado || l.valor_previsto || 0 };
-    sb.from('lancamentos').update(dados).eq('id', id).then(async function (r) {
+    gravar(function () { return sb.from('lancamentos').update(dados).eq('id', id); }).then(async function (r) {
       if (r.error) return toast('Erro: ' + r.error.message);
       await carregarTudo(); renderTudo(); toast('Marcado como pago.');
     });
@@ -1149,7 +1400,7 @@
     });
     var taxas = { debito: parseNum($('aj-debito').value), credito: credito };
     var comissao = parseNum($('aj-comissao').value);
-    var r = await sb.from('ajustes').upsert({ user_id: usuario && usuario.id, taxas_cartao: taxas, comissao_salao: comissao });
+    var r = await gravar(function () { return sb.from('ajustes').upsert({ user_id: usuario && usuario.id, taxas_cartao: taxas, comissao_salao: comissao }); });
     if (r.error) return toast('Erro ao salvar: ' + r.error.message);
     state.ajustes = Object.assign({}, state.ajustes, { taxas_cartao: taxas, comissao_salao: comissao });
     renderAjustes(); atualizarTaxaInfo();
@@ -1193,19 +1444,19 @@
     try { d = JSON.parse(texto); } catch (e) { return toast('Arquivo inválido.'); }
     confirmar('Importar este backup? Os registros serão adicionados/atualizados na nuvem.', async function () {
       try {
-        if ((d.clientes || []).length) { var r1 = await sb.from('clientes').upsert(d.clientes); if (r1.error) throw r1.error; }
-        if ((d.procedimentos || []).length) { var rp = await sb.from('procedimentos').upsert(d.procedimentos); if (rp.error) throw rp.error; }
+        if ((d.clientes || []).length) { var r1 = await gravar(function () { return sb.from('clientes').upsert(d.clientes); }); if (r1.error) throw r1.error; }
+        if ((d.procedimentos || []).length) { var rp = await gravar(function () { return sb.from('procedimentos').upsert(d.procedimentos); }); if (rp.error) throw rp.error; }
         if ((d.agendamentos || []).length) {
-          var r2 = await sb.from('agendamentos').upsert(d.agendamentos);
+          var r2 = await gravar(function () { return sb.from('agendamentos').upsert(d.agendamentos); });
           if (r2.error && (r2.error.code === '42703' || /itens/i.test(r2.error.message || ''))) {
             // Banco ainda sem a coluna "itens": importa sem ela.
             var semItens = d.agendamentos.map(function (a) { var c = {}; for (var k in a) { if (k !== 'itens') c[k] = a[k]; } return c; });
-            r2 = await sb.from('agendamentos').upsert(semItens);
+            r2 = await gravar(function () { return sb.from('agendamentos').upsert(semItens); });
           }
           if (r2.error) throw r2.error;
         }
-        if ((d.lancamentos || []).length) { var r3 = await sb.from('lancamentos').upsert(d.lancamentos); if (r3.error) throw r3.error; }
-        if (d.ajustes) { var r4 = await sb.from('ajustes').upsert(d.ajustes); if (r4.error) throw r4.error; }
+        if ((d.lancamentos || []).length) { var r3 = await gravar(function () { return sb.from('lancamentos').upsert(d.lancamentos); }); if (r3.error) throw r3.error; }
+        if (d.ajustes) { var r4 = await gravar(function () { return sb.from('ajustes').upsert(d.ajustes); }); if (r4.error) throw r4.error; }
         await carregarTudo(); renderTudo(); renderAjustes();
         toast('Backup importado!');
       } catch (e) { toast('Erro ao importar: ' + e.message); }
@@ -1244,11 +1495,28 @@
     $('agenda-desconto').oninput = atualizarTaxaInfo;
     $('agenda-recebimento').onchange = atualizarTaxaInfo;
 
+    // Navegação por dia na agenda.
+    if ($('agenda-dia')) $('agenda-dia').onchange = function () { state.diaAgenda = $('agenda-dia').value || ''; renderAgenda(); };
+    if ($('agenda-dia-ant')) $('agenda-dia-ant').onclick = function () { state.diaAgenda = maisDias(diaSelecionado() || hojeISO(), -1); renderAgenda(); };
+    if ($('agenda-dia-prox')) $('agenda-dia-prox').onclick = function () { state.diaAgenda = maisDias(diaSelecionado() || hojeISO(), 1); renderAgenda(); };
+    if ($('agenda-dia-hoje')) $('agenda-dia-hoje').onclick = function () { state.diaAgenda = hojeISO(); renderAgenda(); };
+    if ($('agenda-dia-amanha')) $('agenda-dia-amanha').onclick = function () { state.diaAgenda = maisDias(hojeISO(), 1); renderAgenda(); };
+    if ($('agenda-dia-todos')) $('agenda-dia-todos').onclick = function () { state.diaAgenda = ''; renderAgenda(); };
+
     $('form-fin').onsubmit = salvarFin;
     $('fin-cancelar').onclick = limparFormFin;
     $('fin-tipo').onchange = atualizarCategoriasFin;
 
     $('fin-mes').onchange = function () { state.filtroMes = $('fin-mes').value; renderFinanceiro(); };
+    if ($('fin-mes-ant')) $('fin-mes-ant').onclick = function () { finIrMes(-1); };
+    if ($('fin-mes-prox')) $('fin-mes-prox').onclick = function () { finIrMes(1); };
+    if ($('fin-fechar-btn')) $('fin-fechar-btn').onclick = function () {
+      if (!state.filtroMes) { state.filtroMes = mesDe(hojeISO()); renderFinanceiro(); }
+      var c = $('fin-fechamento');
+      if (c) c.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    };
+    if ($('fin-fech-proximo')) $('fin-fech-proximo').onclick = function () { finIrMes(1); };
+    if ($('fin-fech-imprimir')) $('fin-fech-imprimir').onclick = imprimirResumoMes;
 
     $('aj-salvar').onclick = salvarTaxas;
 
@@ -1354,7 +1622,7 @@
     var cli = a.cliente_id ? clientePorId(a.cliente_id) : null;
     $('agenda-cliente').value = cli ? cli.id : '';
     $('agenda-cliente-busca').value = cli ? (cli.nome || '') : (a.cliente_nome || '');
-    state.itensAgenda = itensDe(a).map(function (i) { return { nome: i.nome || '', valor_centavos: i.valor_centavos || 0 }; });
+    state.itensAgenda = itensDe(a).map(function (i) { return { nome: i.nome || '', valor_centavos: i.valor_centavos || 0, pessoa: i.pessoa || '' }; });
     $('agenda-procedimento').value = '';
     $('agenda-procedimento-busca').value = '';
     renderItensAgenda();
@@ -1524,7 +1792,7 @@
       ],
       agendamentos: [
         { id: 'a1', cliente_id: 'c1', cliente_nome: 'Maria Souza', procedimento: 'Alongamento em gel', data: '2026-11-12', horario: '14:00', valor_centavos: 16200, valor_bruto_centavos: 18000, desconto_pct: 10, desconto_centavos: 1800, forma_pagamento: 'Cartão de crédito', parcelas: 3, recebimento: 'Direto', taxa_pct: 6.99, taxa_centavos: 1132, comissao_pct: 0, comissao_centavos: 0, valor_liquido: 15068, pago: true, status: 'Atendido', obs: '' },
-        { id: 'a2', cliente_id: 'c2', cliente_nome: 'Juliana Prado', procedimento: 'Manicure simples + Pedicure', itens: [{ nome: 'Manicure simples', valor_centavos: 4000 }, { nome: 'Pedicure', valor_centavos: 5000 }], data: '2026-11-13', horario: '10:00', valor_centavos: 9000, valor_bruto_centavos: 9000, forma_pagamento: 'Pix', parcelas: 1, recebimento: 'Direto', taxa_pct: 0, taxa_centavos: 0, comissao_pct: 0, comissao_centavos: 0, valor_liquido: 9000, pago: true, status: 'Atendido', obs: '' },
+        { id: 'a2', cliente_id: 'c2', cliente_nome: 'Juliana Prado', procedimento: 'Manicure simples + Pedicure', itens: [{ nome: 'Manicure simples', valor_centavos: 4000, pessoa: 'Juliana Prado' }, { nome: 'Pedicure', valor_centavos: 5000, pessoa: 'Sofia Prado' }], data: '2026-11-13', horario: '10:00', valor_centavos: 9000, valor_bruto_centavos: 9000, forma_pagamento: 'Pix', parcelas: 1, recebimento: 'Direto', taxa_pct: 0, taxa_centavos: 0, comissao_pct: 0, comissao_centavos: 0, valor_liquido: 9000, pago: true, status: 'Atendido', obs: '' },
         { id: 'a3', cliente_id: 'c3', cliente_nome: 'Carla Nunes', procedimento: 'Pé e mão (combo)', data: '2026-11-14', horario: '16:30', valor_centavos: 12000, forma_pagamento: 'Cartão de débito', parcelas: 1, recebimento: 'Direto', taxa_pct: 1.99, taxa_centavos: 239, comissao_pct: 0, comissao_centavos: 0, valor_liquido: 11761, pago: false, status: 'Agendado', obs: '' },
         { id: 'a4', cliente_id: 'c1', cliente_nome: 'Maria Souza', procedimento: 'Banho de gel', data: '2026-11-10', horario: '11:00', valor_centavos: 10000, forma_pagamento: 'Dinheiro', parcelas: 1, recebimento: 'Salão', taxa_pct: 0, taxa_centavos: 0, comissao_pct: 30, comissao_centavos: 3000, valor_liquido: 7000, pago: false, status: 'Agendado', obs: '' },
         { id: 'a5', cliente_id: 'c2', cliente_nome: 'Juliana Prado', procedimento: 'Esmaltação em gel', data: '2026-11-05', horario: '09:30', valor_centavos: 6000, forma_pagamento: 'Pix', parcelas: 1, recebimento: 'Salão', taxa_pct: 0, taxa_centavos: 0, comissao_pct: 30, comissao_centavos: 1800, valor_liquido: 4200, pago: true, status: 'Atendido', obs: '' },
@@ -1614,10 +1882,18 @@
     ligarLogin();
     ligarEventos();
 
-    var abaInicial = new URLSearchParams(location.search).get('aba');
+    var qs = new URLSearchParams(location.search);
+    var abaInicial = qs.get('aba');
     if (abaInicial) abrirAba(abaInicial);
+    // Atalhos opcionais na URL: ?dia=hoje|amanha|todos|AAAA-MM-DD  e  ?mes=AAAA-MM
+    if (qs.has('dia')) {
+      var ped = qs.get('dia');
+      state.diaAgenda = ped === 'todos' ? '' : ped === 'hoje' ? hojeISO() : ped === 'amanha' ? maisDias(hojeISO(), 1) : ped;
+    }
+    if (qs.has('mes')) state.filtroMes = qs.get('mes') || '';
+    if (qs.has('filtro')) state.filtroAgenda = qs.get('filtro') || 'todos';
 
-    var demo = window.FORCAR_DEMO === true || new URLSearchParams(location.search).has('demo');
+    var demo = window.FORCAR_DEMO === true || qs.has('demo');
     if (demo) {
       sb = criarDemo();
       $('aviso-demo').classList.remove('oculto');

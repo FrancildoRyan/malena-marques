@@ -113,10 +113,11 @@
           <input type="hidden" id="agenda-id">
           <div class="grade">
             <div class="combo">
-              <label for="agenda-cliente-busca">Cliente</label>
+              <label for="agenda-cliente-busca">Cliente / comanda</label>
               <input type="text" id="agenda-cliente-busca" placeholder="Digite para buscar a cliente..." autocomplete="off">
               <input type="hidden" id="agenda-cliente">
               <div id="agenda-cliente-lista" class="combo-lista oculto"></div>
+              <div class="ajuda">Atende mais de uma pessoa juntas (ex.: mãe e filha)? É só escrever <b>para quem</b> é cada procedimento, na linha dele.</div>
             </div>
             <div class="combo grade-larga">
               <label for="agenda-procedimento-busca">Procedimentos</label>
@@ -128,6 +129,7 @@
                 <button type="button" class="btn" id="agenda-proc-add">+ Adicionar</button>
               </div>
               <input type="hidden" id="agenda-procedimento">
+              <datalist id="lista-pessoas"></datalist>
               <div id="agenda-itens" class="itens-proc"></div>
             </div>
             <div>
@@ -184,6 +186,16 @@
           <button type="button" class="sub-aba" data-filtro-agenda="todos">Todos <span class="cont" id="cont-todos">0</span></button>
         </div>
         <input type="text" id="agenda-busca" placeholder="Buscar por cliente ou procedimento..." style="margin-bottom:8px">
+        <div class="dia-nav">
+          <button type="button" class="btn-mini dia-seta" id="agenda-dia-ant" title="Dia anterior">&#9664;</button>
+          <input type="date" id="agenda-dia" aria-label="Escolha o dia">
+          <button type="button" class="btn-mini dia-seta" id="agenda-dia-prox" title="Próximo dia">&#9654;</button>
+          <span class="dia-chips">
+            <button type="button" class="chip ativa" id="agenda-dia-hoje">Hoje</button>
+            <button type="button" class="chip" id="agenda-dia-amanha">Amanhã</button>
+            <button type="button" class="chip" id="agenda-dia-todos">Todos os dias</button>
+          </span>
+        </div>
         <div id="lista-agenda"></div>
       </div>
     </section>
@@ -260,8 +272,10 @@
     <!-- --------------------------- FINANCEIRO --------------------------- -->
     <section id="tab-financeiro" class="oculto">
       <div class="cartao filtro">
-        <label for="fin-mes">Período</label>
-        <select id="fin-mes"></select>
+        <button type="button" class="btn-mini dia-seta" id="fin-mes-ant" title="Mês anterior">&#9664;</button>
+        <select id="fin-mes" aria-label="Mês"></select>
+        <button type="button" class="btn-mini dia-seta" id="fin-mes-prox" title="Próximo mês">&#9654;</button>
+        <button type="button" class="btn-sec btn-mini" id="fin-fechar-btn">Resumo do mês</button>
       </div>
 
       <div class="resumos">
@@ -272,6 +286,19 @@
         <div class="resumo"><div class="rot">A receber</div><div class="val" id="fin-areceber">R$ 0,00</div></div>
         <div class="resumo"><div class="rot">Despesas</div><div class="val valor despesa" id="fin-despesas">R$ 0,00</div></div>
         <div class="resumo"><div class="rot">Lucro</div><div class="val" id="fin-lucro">R$ 0,00</div></div>
+      </div>
+
+      <div class="cartao oculto" id="fin-fechamento">
+        <div class="fech-topo">
+          <h2 id="fin-fech-titulo" style="margin-bottom:0">Fechamento</h2>
+          <span class="etiqueta et-agendado" id="fin-fech-tag"></span>
+        </div>
+        <div class="ajuda" style="margin-top:6px">Resumo do mês para fechar o caixa e guardar de registro. Os lançamentos continuam editáveis.</div>
+        <div id="fin-fech-corpo"></div>
+        <div class="linha" style="margin-top:14px">
+          <button type="button" class="btn btn-sec" id="fin-fech-imprimir">Imprimir / PDF</button>
+          <button type="button" class="btn btn-sec" id="fin-fech-proximo">Ver o próximo mês &#9654;</button>
+        </div>
       </div>
 
       <div class="cartao">
