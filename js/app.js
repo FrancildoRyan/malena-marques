@@ -1890,7 +1890,8 @@
       var ped = qs.get('dia');
       state.diaAgenda = ped === 'todos' ? '' : ped === 'hoje' ? hojeISO() : ped === 'amanha' ? maisDias(hojeISO(), 1) : ped;
     }
-    if (qs.has('mes')) state.filtroMes = qs.get('mes') || '';
+    // Financeiro abre no mês atual (mais um "mês por página"); pode trocar para outro.
+    state.filtroMes = qs.has('mes') ? (qs.get('mes') || '') : mesDe(hojeISO());
     if (qs.has('filtro')) state.filtroAgenda = qs.get('filtro') || 'todos';
 
     var demo = window.FORCAR_DEMO === true || qs.has('demo');
