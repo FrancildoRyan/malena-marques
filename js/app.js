@@ -975,7 +975,11 @@
             '<div class="meta">' + brData(o.data) + '  •  ' + esc(itensTxt(o)) + '</div>' +
             infoPagamento(o) +
             '</div><span class="etiqueta ' + cls + '">' + esc(o.status || 'Agendado') + '</span>' +
-            '<div class="acoes">' + (o.pago ? '' : '<button class="btn-mini verde" data-pagar-agenda="' + o.id + '">Receber</button>') + '</div></div>';
+            '<div class="acoes">' +
+            (o.pago ? '' : '<button class="btn-mini verde" data-pagar-agenda="' + o.id + '">Receber</button>') +
+            '<button class="btn-mini verde" data-editar-agenda="' + o.id + '">Editar</button>' +
+            '<button class="btn-mini vermelho" data-excluir-agenda="' + o.id + '">Excluir</button>' +
+            '</div></div>';
         }
         if (rr.tipo === 'venda') {
           var prodTxt = itensDeVenda(o).map(function (i) {
@@ -986,7 +990,11 @@
             '<div class="meta">' + brData(o.data) + '  •  ' + (prodTxt || 'Produtos') + '</div>' +
             '<div class="pagamento">Venda ' + brl(o.valor_centavos || 0) + ' • <span class="liquido">comissão ' + brl(o.comissao_centavos || 0) + '</span>' + (o.pago ? ' (recebida)' : ' (a receber)') + '</div>' +
             '</div><span class="etiqueta ' + (o.pago ? 'et-pago' : 'et-pendente') + '">' + (o.pago ? 'Recebida' : 'A receber') + '</span>' +
-            '<div class="acoes">' + (o.pago ? '' : '<button class="btn-mini verde" data-receber-venda="' + o.id + '">Receber</button>') + '</div></div>';
+            '<div class="acoes">' +
+            (o.pago ? '' : '<button class="btn-mini verde" data-receber-venda="' + o.id + '">Receber</button>') +
+            '<button class="btn-mini verde" data-editar-venda="' + o.id + '">Editar</button>' +
+            '<button class="btn-mini vermelho" data-excluir-venda="' + o.id + '">Excluir</button>' +
+            '</div></div>';
         }
         var cls2 = 'et-' + String(o.status || 'pendente').toLowerCase();
         var val = o.valor_realizado || o.valor_previsto || 0;
@@ -995,7 +1003,11 @@
           '<div class="meta">' + brData(o.data) + '  •  Receita avulsa' + (o.forma_pagamento ? '  •  ' + esc(o.forma_pagamento) : '') + '</div>' +
           '<div class="meta valor receita">' + brl(val) + (o.status !== 'Pago' ? ' (a receber)' : '') + '</div>' +
           '</div><span class="etiqueta ' + cls2 + '">' + esc(o.status || 'Pendente') + '</span>' +
-          '<div class="acoes">' + (o.status !== 'Pago' ? '<button class="btn-mini verde" data-pagar-fin="' + o.id + '">Pago</button>' : '') + '</div></div>';
+          '<div class="acoes">' +
+          (o.status !== 'Pago' ? '<button class="btn-mini verde" data-pagar-fin="' + o.id + '">Pago</button>' : '') +
+          '<button class="btn-mini verde" data-editar-fin="' + o.id + '">Editar</button>' +
+          '<button class="btn-mini vermelho" data-excluir-fin="' + o.id + '">Excluir</button>' +
+          '</div></div>';
       }).join('');
     }
 

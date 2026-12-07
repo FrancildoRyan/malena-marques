@@ -43,7 +43,8 @@ trocar de aparelho ou perder o tablet.
   procedimento de um atendimento entra separado) e **descontos concedidos**; uma
   seção **A receber do salão (por quinzena)** com botão **Receber**; uma lista de
   **Recebimentos** com abas **Todos / A receber / Já recebidos** (com contadores,
-  para separar o que ainda falta receber do que já entrou); e um cartão
+  para separar o que ainda falta receber do que já entrou; cada item tem os botões
+  **Receber / Editar / Excluir**); e um cartão
   de **Fechamento do mês** (atendimentos, bruto, taxas, comissão, líquido, a
   receber, despesas, lucro, ticket médio) com **Imprimir / PDF** para fechar o
   caixa. O mês passado aparece marcado como **"Mês encerrado"** (é só um rótulo:
