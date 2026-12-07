@@ -22,6 +22,7 @@
     produtos: [],
     vendas: [],
     itensAgenda: [],
+    itensVenda: [],
     filtroAgenda: 'agendados',
     diaAgenda: null,
     ajustes: null,
@@ -855,12 +856,21 @@
     });
 
     // Vendas de produtos: a comissão (10%) é a receita dela; o resto é do salão.
+    // Uma venda pode ter vários produtos (comanda) — a comissão entra por item.
     state.vendas.forEach(function (v) {
       if (!noPeriodo(v.data)) return;
       var com = v.comissao_centavos || 0;
       out.produtosVendidos += (v.valor_centavos || 0);
       out.comissoesProdutos += com;
-      soma(out.porProduto, v.produto_nome || '(sem produto)', com);
+      var pctV = (v.comissao_pct != null ? v.comissao_pct : comissaoProdutoPct());
+      var its = itensDeVenda(v);
+      if (its.length) {
+        its.forEach(function (i) {
+          soma(out.porProduto, i.nome || '(sem produto)', Math.round(valorLinhaVenda(i) * pctV / 100));
+        });
+      } else {
+        soma(out.porProduto, v.produto_nome || '(sem produto)', com);
+      }
       if (v.pago) {
         out.bruto += com; out.liquido += com;
         soma(out.porCliente, (v.cliente_nome || '').trim() || '(sem cliente)', com);
@@ -1069,6 +1079,34 @@
     renderDatalistProdutos();
   }
 
+  // ---- itens (produtos) de uma venda ----
+  // Uma venda pode ter vários produtos (ex.: shampoo + 2 condicionadores), tudo
+  // numa "comanda" só. Compatível com as vendas antigas, que tinham só um.
+  function itensDeVenda(v) {
+    if (v && Array.isArray(v.itens) && v.itens.length) {
+      return v.itens.map(function (i) {
+        var q = parseInt(i && i.qtd, 10);
+        return { nome: (i && i.nome) || '', valor_centavos: (i && i.valor_centavos) || 0, qtd: q > 0 ? q : 1 };
+      });
+    }
+    if (v && (v.produto_nome || v.valor_centavos)) {
+      return [{ nome: v.produto_nome || '', valor_centavos: v.valor_centavos || 0, qtd: 1 }];
+    }
+    return [];
+  }
+  function valorLinhaVenda(i) { return (i.valor_centavos || 0) * (i.qtd || 1); }
+  function nomesVendaTxt(v) {
+    return itensDeVenda(v).map(function (i) {
+      return (i.nome || '') + ((i.qtd || 1) > 1 ? ' (' + i.qtd + 'x)' : '');
+    }).filter(Boolean).join(' + ');
+  }
+  function qtdItensVenda(v) {
+    return itensDeVenda(v).reduce(function (s, i) { return s + (i.qtd || 1); }, 0);
+  }
+  function somaItensVenda() {
+    return state.itensVenda.reduce(function (s, i) { return s + valorLinhaVenda(i); }, 0);
+  }
+
   function renderVendasMes() {
     var el = $('lista-vendas');
     if (!el) return;
@@ -1076,16 +1114,23 @@
     var busca = ($('venda-busca') ? $('venda-busca').value : '').trim().toLowerCase();
     var lista = state.vendas.filter(function (v) {
       if (f && mesDe(v.data) !== f) return false;
-      if (busca && (String(v.produto_nome || '') + ' ' + String(v.cliente_nome || '')).toLowerCase().indexOf(busca) < 0) return false;
+      if (busca && (nomesVendaTxt(v) + ' ' + String(v.cliente_nome || '')).toLowerCase().indexOf(busca) < 0) return false;
       return true;
     }).sort(function (a, b) { return String(b.data || '').localeCompare(String(a.data || '')); });
     if (!lista.length) { el.innerHTML = '<div class="vazio">Nenhuma venda no período.</div>'; return; }
     el.innerHTML = lista.map(function (v) {
+      var its = itensDeVenda(v);
+      var itensHtml = its.map(function (i) {
+        return esc(i.nome) + ((i.qtd || 1) > 1 ? ' <span class="chip-prod">&times;' + i.qtd + '</span>' : '');
+      }).filter(Boolean).join(' + ');
+      var qit = qtdItensVenda(v);
+      var meta = 'para <b>' + esc(v.cliente_nome || '(sem cliente)') + '</b> &bull; ' + brData(v.data);
+      if (qit > 1) meta += ' &bull; ' + qit + ' itens';
       return '<div class="venda">' +
         '<div class="ico">🛍️</div>' +
         '<div class="corpo">' +
-          '<div class="nome">' + esc(v.produto_nome || '') + ((v.qtd || 1) > 1 ? ' <span class="chip-prod">&times;' + v.qtd + '</span>' : '') + '</div>' +
-          '<div class="meta">para <b>' + esc(v.cliente_nome || '(sem cliente)') + '</b> &bull; ' + brData(v.data) + '</div>' +
+          '<div class="nome">' + (itensHtml || '&mdash;') + '</div>' +
+          '<div class="meta">' + meta + '</div>' +
         '</div>' +
         '<div class="dir">' +
           '<div class="preco">' + brl(v.valor_centavos || 0) + '</div>' +
@@ -1127,56 +1172,192 @@
     dl.innerHTML = state.produtos.map(function (p) { return '<option value="' + esc(p.nome) + '"></option>'; }).join('');
   }
 
+  // ---- itens da venda na tela (linhas de produto) ----
+  function refrescarSubtotalVenda(t, idx) {
+    var i = state.itensVenda[idx];
+    if (!i) return;
+    var row = (t && t.parentNode) || null;
+    var sub = row ? row.querySelector('.ip-sub') : null;
+    if (!sub) return;
+    var q = i.qtd || 1;
+    sub.textContent = q > 1 ? '= ' + brl(valorLinhaVenda(i)) : '';
+    sub.style.display = q > 1 ? '' : 'none';
+  }
+  function renderItensVenda() {
+    var box = $('venda-itens');
+    if (!box) return;
+    if (!state.itensVenda.length) { box.innerHTML = ''; return; }
+    box.innerHTML = state.itensVenda.map(function (i, idx) {
+      var q = i.qtd || 1;
+      return '<div class="item-proc">' +
+        '<span class="ip-nome">' + esc(i.nome) + '</span>' +
+        '<input class="ip-qtd" data-vqtd="' + idx + '" inputmode="numeric" value="' + q +
+          '" title="Quantidade — ex.: 2 condicionadores (o valor soma sozinho)">' +
+        '<input class="ip-valor" data-vidx="' + idx + '" inputmode="decimal" value="' + moedaInput(i.valor_centavos) + '" title="Valor de cada unidade">' +
+        '<span class="ip-sub" style="' + (q > 1 ? '' : 'display:none') + '">' + (q > 1 ? '= ' + brl(valorLinhaVenda(i)) : '') + '</span>' +
+        '<button type="button" class="ip-x" data-remover-vitem="' + idx + '" title="Remover">&times;</button>' +
+        '</div>';
+    }).join('');
+  }
+  function sincronizarTotalVenda() {
+    $('venda-valor').value = state.itensVenda.length ? moedaInput(somaItensVenda()) : '';
+    atualizarTaxaVenda();
+  }
+  function adicionarItemVenda(nome) {
+    nome = (nome || '').trim();
+    if (!nome) return;
+    var p = produtoPor(nome);
+    state.itensVenda.push({ nome: p ? p.nome : nome, valor_centavos: p ? (p.valor_centavos || 0) : 0, qtd: 1 });
+    $('venda-produto').value = '';
+    $('venda-produto-busca').value = '';
+    $('venda-produto-lista').classList.add('oculto');
+    renderItensVenda();
+    sincronizarTotalVenda();
+  }
+  function removerItemVenda(idx) {
+    state.itensVenda.splice(idx, 1);
+    renderItensVenda();
+    sincronizarTotalVenda();
+  }
+  function atualizarValorItemVenda(idx, centavos) {
+    if (!state.itensVenda[idx]) return;
+    state.itensVenda[idx].valor_centavos = centavos;
+    sincronizarTotalVenda();
+  }
+  function atualizarQtdItemVenda(idx, q, el, arrumar) {
+    if (!state.itensVenda[idx]) return;
+    q = parseInt(q, 10);
+    if (!(q > 0)) q = 1;
+    if (q > 99) q = 99;
+    state.itensVenda[idx].qtd = q;
+    if (el && arrumar) el.value = q;
+    refrescarSubtotalVenda(el, idx);
+    sincronizarTotalVenda();
+  }
+
+  function filtrarProdutos(f) {
+    f = (f || '').trim().toLowerCase();
+    var lista = state.produtos.slice().sort(function (a, b) { return (a.nome || '').localeCompare(b.nome || ''); });
+    if (f) lista = lista.filter(function (p) { return (p.nome || '').toLowerCase().indexOf(f) >= 0; });
+    return lista.slice(0, 50);
+  }
+  function mostrarListaProdutos() {
+    var box = $('venda-produto-lista');
+    if (!box) return;
+    var lista = filtrarProdutos($('venda-produto-busca').value);
+    if (!lista.length) box.innerHTML = '<div class="vazio">Nenhum produto encontrado. Cadastre em "Meus produtos".</div>';
+    else box.innerHTML = lista.map(function (p) {
+      var det = p.valor_centavos ? brl(p.valor_centavos) : '';
+      return '<div class="opcao" data-produto="' + esc(p.nome) + '">' + esc(p.nome) + (det ? '<span class="sub">' + det + '</span>' : '') + '</div>';
+    }).join('');
+    box.classList.remove('oculto');
+  }
+  function ligarComboboxProduto() {
+    var busca = $('venda-produto-busca');
+    if (!busca) return;
+    busca.onfocus = mostrarListaProdutos;
+    busca.oninput = function () { mostrarListaProdutos(); };
+    busca.onkeydown = function (e) {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        var lista = filtrarProdutos(this.value);
+        if (lista.length) adicionarItemVenda(lista[0].nome);
+        else if (this.value.trim()) adicionarItemVenda(this.value.trim());
+      } else if (e.key === 'Escape') {
+        $('venda-produto-lista').classList.add('oculto');
+      }
+    };
+    busca.onblur = function () {
+      var box = $('venda-produto-lista');
+      setTimeout(function () { if (box) box.classList.add('oculto'); }, 180);
+    };
+    if ($('venda-prod-add')) $('venda-prod-add').onclick = function () { adicionarItemVenda($('venda-produto-busca').value); };
+    if ($('venda-produto-lista')) $('venda-produto-lista').onclick = function (e) {
+      var b = e.target.closest ? e.target.closest('[data-produto]') : null;
+      if (b) { e.preventDefault(); adicionarItemVenda(b.getAttribute('data-produto')); }
+    };
+    var box = $('venda-itens');
+    if (!box) return;
+    box.oninput = function (e) {
+      var t = e.target;
+      if (!t || !t.classList) return;
+      if (t.classList.contains('ip-valor')) {
+        var idx = parseInt(t.dataset.vidx, 10);
+        atualizarValorItemVenda(idx, parseMoeda(t.value));
+        refrescarSubtotalVenda(t, idx);
+      } else if (t.classList.contains('ip-qtd')) {
+        atualizarQtdItemVenda(parseInt(t.dataset.vqtd, 10), String(t.value).replace(/\D+/g, ''), t, false);
+      }
+    };
+    box.onchange = function (e) {
+      var t = e.target;
+      if (t && t.classList && t.classList.contains('ip-qtd')) {
+        atualizarQtdItemVenda(parseInt(t.dataset.vqtd, 10), t.value, t, true);
+      }
+    };
+    box.onclick = function (e) {
+      var b = e.target.closest ? e.target.closest('[data-remover-vitem]') : null;
+      if (b) { e.preventDefault(); removerItemVenda(parseInt(b.dataset.removerVitem, 10)); }
+    };
+    box.onkeydown = function (e) { if (e.key === 'Enter') e.preventDefault(); };
+  }
+
   function limparFormVenda() {
     $('venda-id').value = '';
     $('form-venda').reset();
     $('venda-data').value = hojeISO();
-    $('venda-qtd').value = '1';
+    state.itensVenda = [];
+    renderItensVenda();
     $('venda-form-titulo').textContent = 'Nova venda de produto';
     $('venda-salvar').textContent = 'Adicionar venda';
     $('venda-cancelar').classList.add('oculto');
-    atualizarTaxaVenda();
+    sincronizarTotalVenda();
   }
   function atualizarTaxaVenda() {
     var box = $('venda-taxa');
     if (!box) return;
-    var total = parseMoeda($('venda-valor').value);
+    var total = somaItensVenda();
     if (total <= 0) { box.classList.add('oculto'); box.innerHTML = ''; return; }
     var pct = comissaoProdutoPct();
     var com = Math.round(total * pct / 100);
     box.classList.remove('oculto');
     box.innerHTML = 'Sua comissão <b>' + numFmt(pct) + '%</b> = <b>' + brl(com) + '</b> &bull; fica com o salão ' + brl(total - com);
   }
-  function autoValorVenda() {
-    var p = produtoPor($('venda-produto').value);
-    if (!p) return;
-    var q = Math.max(1, parseInt($('venda-qtd').value, 10) || 1);
-    $('venda-valor').value = moedaInput((p.valor_centavos || 0) * q);
-    atualizarTaxaVenda();
-  }
   async function salvarVenda(ev) {
     ev.preventDefault();
     if (!state.online) return toast('Sem internet — não foi possível salvar.');
-    var produto = $('venda-produto').value.trim();
-    if (!produto) return toast('Escolha ou digite o produto.');
-    var total = parseMoeda($('venda-valor').value);
-    if (total <= 0) return toast('Coloque o valor da venda.');
+    if (!state.itensVenda.length) return toast('Adicione pelo menos um produto.');
+    var total = somaItensVenda();
+    if (total <= 0) return toast('Coloque o valor dos produtos.');
     var id = $('venda-id').value;
     var pct = comissaoProdutoPct();
+    var itens = state.itensVenda.map(function (i) {
+      return { nome: i.nome, valor_centavos: i.valor_centavos || 0, qtd: i.qtd || 1 };
+    });
+    var nomes = itens.map(function (i) { return (i.nome || '') + ((i.qtd || 1) > 1 ? ' (' + i.qtd + 'x)' : ''); }).filter(Boolean).join(' + ');
     var dados = {
       data: $('venda-data').value || hojeISO(),
-      produto_nome: produto,
+      produto_nome: nomes,
       cliente_nome: $('venda-cliente').value.trim(),
-      qtd: Math.max(1, parseInt($('venda-qtd').value, 10) || 1),
+      qtd: itens.reduce(function (s, i) { return s + (i.qtd || 1); }, 0),
       valor_centavos: total,
       comissao_pct: pct,
-      comissao_centavos: Math.round(total * pct / 100)
+      comissao_centavos: Math.round(total * pct / 100),
+      itens: itens
     };
     var r = await gravar(function () {
       return id ? sb.from('vendas').update(dados).eq('id', id) : sb.from('vendas').insert(dados);
     });
+    // Banco ainda sem a coluna "itens": grava sem ela (o nome e o total continuam guardados).
+    if (r.error && (r.error.code === '42703' || /itens/i.test(r.error.message || ''))) {
+      var alt = {}; for (var k in dados) { if (k !== 'itens') alt[k] = dados[k]; }
+      r = await gravar(function () {
+        return id ? sb.from('vendas').update(alt).eq('id', id) : sb.from('vendas').insert(alt);
+      });
+      if (!r.error) toast('Salvo. Rode o SQL (schema-produtos.sql) para guardar os vários produtos.');
+    }
     if (r.error) {
-      if (r.error.code === '42P01' || /does not exist|relation|schema cache/i.test(r.error.message || ''))
+      if (r.error.code === '42P01' || r.error.code === 'PGRST205' || /does not exist|relation|schema cache/i.test(r.error.message || ''))
         return toast('Falta criar a tabela de vendas. Rode o SQL (sql/schema-produtos.sql) no Supabase.');
       return toast('Erro ao salvar: ' + r.error.message);
     }
@@ -1190,15 +1371,16 @@
   function editarVenda(id) {
     var v = state.vendas.find(function (x) { return x.id === id; }); if (!v) return;
     $('venda-id').value = v.id;
-    $('venda-produto').value = v.produto_nome || '';
     $('venda-cliente').value = v.cliente_nome || '';
     $('venda-data').value = v.data || hojeISO();
-    $('venda-qtd').value = v.qtd || 1;
-    $('venda-valor').value = moedaInput(v.valor_centavos || 0);
+    state.itensVenda = itensDeVenda(v).map(function (i) {
+      return { nome: i.nome || '', valor_centavos: i.valor_centavos || 0, qtd: i.qtd || 1 };
+    });
+    renderItensVenda();
+    sincronizarTotalVenda();
     $('venda-form-titulo').textContent = 'Editar venda';
     $('venda-salvar').textContent = 'Salvar alterações';
     $('venda-cancelar').classList.remove('oculto');
-    atualizarTaxaVenda();
     abrirProdPane('vendas');
     abrirAba('produtos');
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -1771,7 +1953,7 @@
         ((l.valor_previsto || 0) / 100).toFixed(2).replace('.', ','), '', ((l.valor_realizado || 0) / 100).toFixed(2).replace('.', ','), l.status || '']);
     });
     state.vendas.forEach(function (v) {
-      linhas.push(['Venda de produto', v.data || '', v.cliente_nome || '', (v.qtd || 1) > 1 ? (v.produto_nome || '') + ' x' + v.qtd : (v.produto_nome || ''), 'Produto', '',
+      linhas.push(['Venda de produto', v.data || '', v.cliente_nome || '', nomesVendaTxt(v) || v.produto_nome || '', 'Produto', '',
         ((v.valor_centavos || 0) / 100).toFixed(2).replace('.', ','), '', ((v.comissao_centavos || 0) / 100).toFixed(2).replace('.', ','), v.pago ? 'Pago' : 'A receber']);
     });
     var csv = linhas.map(function (c) { return c.map(function (v) { return '"' + String(v).replace(/"/g, '""') + '"'; }).join(';'); }).join('\r\n');
@@ -1833,9 +2015,6 @@
     // produtos / vendas
     if ($('form-venda')) $('form-venda').onsubmit = salvarVenda;
     if ($('venda-cancelar')) $('venda-cancelar').onclick = limparFormVenda;
-    if ($('venda-valor')) $('venda-valor').oninput = atualizarTaxaVenda;
-    if ($('venda-produto')) $('venda-produto').onchange = autoValorVenda;
-    if ($('venda-qtd')) $('venda-qtd').onchange = autoValorVenda;
     if ($('venda-busca')) $('venda-busca').oninput = renderVendasMes;
     if ($('form-prod-cat')) $('form-prod-cat').onsubmit = salvarProdutoCat;
     if ($('prod-cat-cancelar')) $('prod-cat-cancelar').onclick = limparFormProdutoCat;
@@ -2179,11 +2358,18 @@
         { id: 'pr5', nome: 'Masque extensioniste 200ml', valor_centavos: 8270 }
       ],
       vendas: [
-        { id: 'v1', data: '2026-11-03', produto_nome: 'Serum therapiste 30ml', cliente_nome: 'Patrícia Gomes', qtd: 1, valor_centavos: 6750, comissao_pct: 10, comissao_centavos: 675, pago: false },
-        { id: 'v2', data: '2026-11-05', produto_nome: 'Gloss absolu anti frizz', cliente_nome: 'Patrícia Gomes', qtd: 1, valor_centavos: 8330, comissao_pct: 10, comissao_centavos: 833, pago: false },
-        { id: 'v3', data: '2026-11-10', produto_nome: 'Porcelana manutenção', cliente_nome: 'Ana Beatriz', qtd: 1, valor_centavos: 23000, comissao_pct: 10, comissao_centavos: 2300, pago: true, recebido_em: '2026-11-15' },
-        { id: 'v4', data: '2026-11-12', produto_nome: 'Reposição de unha', cliente_nome: 'Ana Beatriz', qtd: 2, valor_centavos: 6400, comissao_pct: 10, comissao_centavos: 640, pago: false },
-        { id: 'v5', data: '2026-11-18', produto_nome: 'Masque extensioniste 200ml', cliente_nome: 'Fernanda Lima', qtd: 1, valor_centavos: 8270, comissao_pct: 10, comissao_centavos: 827, pago: false }
+        { id: 'v1', data: '2026-11-03', produto_nome: 'Serum therapiste 30ml', cliente_nome: 'Patrícia Gomes', qtd: 1, valor_centavos: 6750, comissao_pct: 10, comissao_centavos: 675, pago: false,
+          itens: [{ nome: 'Serum therapiste 30ml', valor_centavos: 6750, qtd: 1 }] },
+        { id: 'v2', data: '2026-11-05', produto_nome: 'Gloss absolu anti frizz', cliente_nome: 'Patrícia Gomes', qtd: 1, valor_centavos: 8330, comissao_pct: 10, comissao_centavos: 833, pago: false,
+          itens: [{ nome: 'Gloss absolu anti frizz', valor_centavos: 8330, qtd: 1 }] },
+        { id: 'v3', data: '2026-11-10', produto_nome: 'Porcelana manutenção', cliente_nome: 'Ana Beatriz', qtd: 1, valor_centavos: 23000, comissao_pct: 10, comissao_centavos: 2300, pago: true, recebido_em: '2026-11-15',
+          itens: [{ nome: 'Porcelana manutenção', valor_centavos: 23000, qtd: 1 }] },
+        { id: 'v4', data: '2026-11-12', produto_nome: 'Reposição de unha (2x)', cliente_nome: 'Ana Beatriz', qtd: 2, valor_centavos: 6400, comissao_pct: 10, comissao_centavos: 640, pago: false,
+          itens: [{ nome: 'Reposição de unha', valor_centavos: 3200, qtd: 2 }] },
+        { id: 'v5', data: '2026-11-18', produto_nome: 'Masque extensioniste 200ml', cliente_nome: 'Fernanda Lima', qtd: 1, valor_centavos: 8270, comissao_pct: 10, comissao_centavos: 827, pago: false,
+          itens: [{ nome: 'Masque extensioniste 200ml', valor_centavos: 8270, qtd: 1 }] },
+        { id: 'v6', data: '2026-11-20', produto_nome: 'Shampoo + Condicionador (2x)', cliente_nome: 'Carol Sombra', qtd: 3, valor_centavos: 9900, comissao_pct: 10, comissao_centavos: 990, pago: false,
+          itens: [{ nome: 'Shampoo', valor_centavos: 3300, qtd: 1 }, { nome: 'Condicionador', valor_centavos: 3300, qtd: 2 }] }
       ],
       ajustes: [ajustes]
     };
@@ -2261,6 +2447,7 @@
     montarGradeCredito();
     ligarComboboxCliente();
     ligarComboboxProcedimento();
+    ligarComboboxProduto();
     ligarLogin();
     ligarEventos();
 

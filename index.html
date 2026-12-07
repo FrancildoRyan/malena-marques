@@ -297,8 +297,17 @@
             <input type="hidden" id="venda-id">
             <div class="grade">
               <div class="combo grade-larga">
-                <label for="venda-produto">Produto</label>
-                <input type="text" id="venda-produto" list="lista-produtos" placeholder="Digite para buscar o produto..." autocomplete="off">
+                <label for="venda-produto-busca">Produtos</label>
+                <div class="proc-add">
+                  <div class="combo-campo">
+                    <input type="text" id="venda-produto-busca" placeholder="Digite para buscar e adicionar..." autocomplete="off">
+                    <div id="venda-produto-lista" class="combo-lista oculto"></div>
+                  </div>
+                  <button type="button" class="btn" id="venda-prod-add">+ Adicionar</button>
+                </div>
+                <input type="hidden" id="venda-produto">
+                <div id="venda-itens" class="itens-proc"></div>
+                <div class="ajuda">Vendeu mais de um produto? É só ir adicionando cada um. Cada linha tem a <b>quantidade</b> (ex.: 2 condicionadores) e o valor soma sozinho — fica tudo numa <b>venda só</b>.</div>
               </div>
               <div class="combo">
                 <label for="venda-cliente">Para quem?</label>
@@ -309,12 +318,8 @@
                 <input type="date" id="venda-data">
               </div>
               <div>
-                <label for="venda-qtd">Quantidade</label>
-                <input type="text" id="venda-qtd" inputmode="numeric" placeholder="1">
-              </div>
-              <div>
-                <label for="venda-valor">Valor (R$)</label>
-                <input type="text" id="venda-valor" inputmode="decimal" placeholder="0,00">
+                <label for="venda-valor">Valor total (R$)</label>
+                <input type="text" id="venda-valor" inputmode="decimal" placeholder="0,00" readonly title="Soma dos produtos adicionados">
               </div>
             </div>
             <div id="venda-taxa" class="taxa-info oculto"></div>

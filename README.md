@@ -49,16 +49,21 @@ trocar de aparelho ou perder o tablet.
 - **Procedimentos:** cadastro próprio (nome, **valor** e **tempo**). Na Agenda, ao
   adicionar o procedimento, o **valor já vem preenchido**.
 - **Produtos (vendas):** tela separada para registrar os **produtos vendidos** —
-  **produto**, **para quem** você vendeu, **data**, **quantidade** e **valor**. A
-  comissão é fixa: **10% para você**, o resto fica com o salão. Traz os cartões
+  **para quem** você vendeu, **data** e os **produtos**. Pode vender **vários produtos
+  numa mesma venda** (uma "comanda"): é só ir adicionando cada produto, com
+  **quantidade** por linha (ex.: 1 shampoo + 2 condicionadores) — o valor soma sozinho.
+  A comissão é fixa: **10% para você**, o resto fica com o salão. Traz os cartões
   **Vendido no mês**, **Sua comissão (10%)** e **Fica com o salão**, a lista de
   **vendas do mês** (com busca) e o cadastro **Meus produtos** (nome + valor). As
   comissões entram no **A receber do salão (quinzena)** junto com os atendimentos
   e aparecem no **Financeiro** e no **fechamento do mês**. O valor da comissão
   pode ser ajustado em `COMISSAO_PRODUTO` no `js/config.js`.
   > Requer rodar **`sql/schema-produtos.sql`** uma vez no Supabase (cria as
-  > tabelas `produtos` e `vendas`). Antes disso, a aba abre vazia e avisa para
-  > rodar o SQL — o resto do app continua funcionando normalmente.
+  > tabelas `produtos` e `vendas`; a coluna `vendas.itens` guarda os vários
+  > produtos de cada venda). Antes disso, a aba abre vazia e avisa para
+  > rodar o SQL — o resto do app continua funcionando normalmente. Se a tabela
+  > `vendas` já existir sem a coluna `itens`, o app avisa para rodar o SQL de
+  > novo (a venda continua sendo salva, com os nomes e o total).
 - **Ajustes:** as **porcentagens do cartão** — débito e uma **tabela de crédito
   com o % para cada número de parcelas** (1x, 2x, 3x) — e a **comissão do salão
   (%)**, tudo editável dentro do app.
